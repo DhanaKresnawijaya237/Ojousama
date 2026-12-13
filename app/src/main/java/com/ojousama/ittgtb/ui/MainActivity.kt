@@ -162,13 +162,16 @@ private fun OjousamaRoot(
             AuthScreen(
                 isLoading = authLoading,
                 needsUsername = needsUsername,
+                initialSchedule = schedule,
                 errorMessage = authError,
                 onClearError = { viewModel.clearAuthError() },
                 onEmailSignIn = { email, pw -> viewModel.signInWithEmail(email, pw) },
                 onEmailSignUp = { email, pw -> viewModel.signUpWithEmail(email, pw) },
                 onGoogleSignIn = { viewModel.signInWithGoogle(activityContext) },
                 onGuestSignIn = { viewModel.signInAsGuest() },
-                onConfirmUsername = { uname -> viewModel.confirmUsername(uname) },
+                onConfirmOnboarding = { uname, sh, sm, eh, em, grace ->
+                    viewModel.confirmOnboarding(uname, sh, sm, eh, em, grace)
+                },
                 onSignOut = { viewModel.signOut() },
             )
         } else {

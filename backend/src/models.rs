@@ -74,6 +74,9 @@ pub struct AuthSessionRequest {
     pub username: Option<String>,
     pub fcm_token: Option<String>,
     pub timezone: Option<String>,
+    pub bedtime_start: Option<String>, // HH:MM or HH:MM:SS (onboarding only)
+    pub bedtime_end: Option<String>,   // HH:MM or HH:MM:SS (onboarding only)
+    pub grace_minutes: Option<i32>,    // onboarding only
 }
 
 #[derive(Debug, Serialize)]

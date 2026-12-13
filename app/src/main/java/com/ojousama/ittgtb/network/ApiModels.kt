@@ -23,6 +23,9 @@ data class AuthSessionRequest(
     val username: String? = null,
     @SerialName("fcm_token") val fcmToken: String? = null,
     val timezone: String? = null,
+    @SerialName("bedtime_start") val bedtimeStart: String? = null,
+    @SerialName("bedtime_end") val bedtimeEnd: String? = null,
+    @SerialName("grace_minutes") val graceMinutes: Int? = null,
 )
 
 @Serializable

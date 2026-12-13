@@ -60,6 +60,24 @@ pub async fn create_or_sync_session(
         _ => None,
     };
 
+    let requested_start = match payload.bedtime_start.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => Some(parse_time(raw)?),
+        _ => None,
+    };
+    let requested_end = match payload.bedtime_end.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => Some(parse_time(raw)?),
+        _ => None,
+    };
+    let requested_grace = match payload.grace_minutes {
+        Some(g) if (0..=60).contains(&g) => Some(g),
+        Some(_) => {
+            return Err(AppError::BadRequest(
+                "grace_minutes must be between 0 and 60".into(),
+            ))
+        }
+        None => None,
+    };
+
     let existing = sqlx::query_as::<_, UserRow>(
         "SELECT id, firebase_uid, username, username_confirmed, fcm_token, timezone,
                 bedtime_start, bedtime_end, grace_minutes, current_streak, longest_streak,
@@ -75,11 +93,26 @@ pub async fn create_or_sync_session(
         let new_confirmed = existing_user.username_confirmed || payload.username.is_some();
         let new_fcm = payload.fcm_token.or(existing_user.fcm_token);
         let new_tz = tz.unwrap_or(existing_user.timezone);
+        // Only apply schedule fields from /auth/session during initial onboarding (before confirmation)
+        let (new_start, new_end, new_grace) = if !existing_user.username_confirmed {
+            (
+                requested_start.unwrap_or(existing_user.bedtime_start),
+                requested_end.unwrap_or(existing_user.bedtime_end),
+                requested_grace.unwrap_or(existing_user.grace_minutes),
+            )
+        } else {
+            (
+                existing_user.bedtime_start,
+                existing_user.bedtime_end,
+                existing_user.grace_minutes,
+            )
+        };
 
         sqlx::query_as::<_, UserRow>(
             "UPDATE users
-             SET username = $1, username_confirmed = $2, fcm_token = $3, timezone = $4
-             WHERE id = $5
+             SET username = $1, username_confirmed = $2, fcm_token = $3, timezone = $4,
+                 bedtime_start = $5, bedtime_end = $6, grace_minutes = $7
+             WHERE id = $8
              RETURNING id, firebase_uid, username, username_confirmed, fcm_token, timezone,
                        bedtime_start, bedtime_end, grace_minutes, current_streak, longest_streak,
                        share_stats_with_friends, private_packages, created_at",
@@ -88,6 +121,9 @@ pub async fn create_or_sync_session(
         .bind(new_confirmed)
         .bind(&new_fcm)
         .bind(&new_tz)
+        .bind(new_start)
+        .bind(new_end)
+        .bind(new_grace)
         .bind(existing_user.id)
         .fetch_one(&state.db)
         .await
@@ -101,10 +137,15 @@ pub async fn create_or_sync_session(
             }
         };
         let initial_tz = tz.unwrap_or_else(|| "UTC".to_string());
+        let initial_start = requested_start
+            .unwrap_or_else(|| NaiveTime::from_hms_opt(23, 30, 0).expect("valid default time"));
+        let initial_end = requested_end
+            .unwrap_or_else(|| NaiveTime::from_hms_opt(7, 0, 0).expect("valid default time"));
+        let initial_grace = requested_grace.unwrap_or(5);
 
         sqlx::query_as::<_, UserRow>(
-            "INSERT INTO users (firebase_uid, username, username_confirmed, fcm_token, timezone)
-             VALUES ($1, $2, $3, $4, $5)
+            "INSERT INTO users (firebase_uid, username, username_confirmed, fcm_token, timezone, bedtime_start, bedtime_end, grace_minutes)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
              RETURNING id, firebase_uid, username, username_confirmed, fcm_token, timezone,
                        bedtime_start, bedtime_end, grace_minutes, current_streak, longest_streak,
                        share_stats_with_friends, private_packages, created_at",
@@ -114,6 +155,9 @@ pub async fn create_or_sync_session(
         .bind(confirmed)
         .bind(&payload.fcm_token)
         .bind(&initial_tz)
+        .bind(initial_start)
+        .bind(initial_end)
+        .bind(initial_grace)
         .fetch_one(&state.db)
         .await
         .map_err(map_unique_username_err)?
@@ -164,7 +208,7 @@ pub async fn update_settings(
     let schedule_changed = new_start != user.bedtime_start
         || new_end != user.bedtime_end
         || new_grace != user.grace_minutes;
-    if schedule_changed {
+    if schedule_changed && user.username_confirmed {
         let current_schedule =
             BedtimeSchedule::parse(user.bedtime_start, user.bedtime_end, &user.timezone);
         if is_in_bedtime(Utc::now(), &current_schedule) {

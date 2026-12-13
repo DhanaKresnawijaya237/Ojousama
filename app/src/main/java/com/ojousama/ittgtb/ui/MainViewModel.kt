@@ -365,16 +365,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun confirmUsername(username: String) {
+    fun confirmOnboarding(
+        username: String,
+        startHour: Int,
+        startMinute: Int,
+        endHour: Int,
+        endMinute: Int,
+        graceMinutes: Int,
+    ) {
         viewModelScope.launch {
             _authLoading.value = true
             _authError.value = null
             try {
                 val clean = username.trim().lowercase()
-                syncBackendSessionInternal(clean)
+                val startStr = "%02d:%02d".format(startHour, startMinute)
+                val endStr = "%02d:%02d".format(endHour, endMinute)
+                syncBackendSessionInternal(
+                    chosenUsername = clean,
+                    bedtimeStart = startStr,
+                    bedtimeEnd = endStr,
+                    graceMinutes = graceMinutes,
+                )
                 showToast("Welcome to Ojousama, @$clean!", ToastTone.SUCCESS)
             } catch (e: Exception) {
-                _authError.value = e.message ?: "Could not set username"
+                _authError.value = e.message ?: "Could not complete setup"
             } finally {
                 _authLoading.value = false
             }
@@ -460,13 +474,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun syncBackendSessionInternal(chosenUsername: String?) {
+    private suspend fun syncBackendSessionInternal(
+        chosenUsername: String?,
+        bedtimeStart: String? = null,
+        bedtimeEnd: String? = null,
+        graceMinutes: Int? = null,
+    ) {
         val fcmToken = authManager.getFcmTokenOrNull()
         val resp = apiClient.syncSession(
             AuthSessionRequest(
                 username = chosenUsername,
                 fcmToken = fcmToken,
                 timezone = ZoneId.systemDefault().id,
+                bedtimeStart = bedtimeStart,
+                bedtimeEnd = bedtimeEnd,
+                graceMinutes = graceMinutes,
             )
         )
         _userProfile.value = resp.user

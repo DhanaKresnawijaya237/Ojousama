@@ -25,19 +25,29 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDefaults
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,6 +72,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ojousama.ittgtb.R
+import com.ojousama.ittgtb.tracking.BedtimeSchedule
+import com.ojousama.ittgtb.ui.theme.Champagne300
 import com.ojousama.ittgtb.ui.theme.Champagne400
 import com.ojousama.ittgtb.ui.theme.Coral400
 import com.ojousama.ittgtb.ui.theme.Coral500
@@ -72,29 +84,33 @@ import com.ojousama.ittgtb.ui.theme.Moon600
 import com.ojousama.ittgtb.ui.theme.Obsidian800
 import com.ojousama.ittgtb.ui.theme.Obsidian850
 import com.ojousama.ittgtb.ui.theme.Obsidian900
+import com.ojousama.ittgtb.ui.theme.Obsidian950
 import com.ojousama.ittgtb.ui.theme.Slate300
 import com.ojousama.ittgtb.ui.theme.Slate400
 import com.ojousama.ittgtb.ui.theme.Slate500
+import kotlin.math.roundToInt
 
 @Composable
 fun AuthScreen(
     isLoading: Boolean,
     needsUsername: Boolean,
+    initialSchedule: BedtimeSchedule,
     errorMessage: String?,
     onClearError: () -> Unit,
     onEmailSignIn: (String, String) -> Unit,
     onEmailSignUp: (String, String) -> Unit,
     onGoogleSignIn: () -> Unit,
     onGuestSignIn: () -> Unit,
-    onConfirmUsername: (String) -> Unit,
+    onConfirmOnboarding: (username: String, startHour: Int, startMinute: Int, endHour: Int, endMinute: Int, graceMinutes: Int) -> Unit,
     onSignOut: () -> Unit,
 ) {
     if (needsUsername) {
         UsernameOnboardingContent(
             isLoading = isLoading,
+            initialSchedule = initialSchedule,
             errorMessage = errorMessage,
             onClearError = onClearError,
-            onConfirmUsername = onConfirmUsername,
+            onConfirmOnboarding = onConfirmOnboarding,
             onSignOut = onSignOut,
         )
     } else {
@@ -414,15 +430,23 @@ private fun SignInUpContent(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun UsernameOnboardingContent(
     isLoading: Boolean,
+    initialSchedule: BedtimeSchedule,
     errorMessage: String?,
     onClearError: () -> Unit,
-    onConfirmUsername: (String) -> Unit,
+    onConfirmOnboarding: (username: String, startHour: Int, startMinute: Int, endHour: Int, endMinute: Int, graceMinutes: Int) -> Unit,
     onSignOut: () -> Unit,
 ) {
     var username by remember { mutableStateOf("") }
+    var startHour by remember(initialSchedule) { mutableIntStateOf(initialSchedule.bedtimeStart.hour) }
+    var startMinute by remember(initialSchedule) { mutableIntStateOf(initialSchedule.bedtimeStart.minute) }
+    var endHour by remember(initialSchedule) { mutableIntStateOf(initialSchedule.bedtimeEnd.hour) }
+    var endMinute by remember(initialSchedule) { mutableIntStateOf(initialSchedule.bedtimeEnd.minute) }
+    var graceMin by remember(initialSchedule) { mutableIntStateOf(initialSchedule.graceMinutes.coerceIn(0, 30)) }
+    var editingTimeTarget by remember { mutableStateOf<String?>(null) } // "start" | "end" | null
     val valid = username.length in 3..24
 
     Column(
@@ -431,7 +455,7 @@ private fun UsernameOnboardingContent(
             .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 36.dp),
+            .padding(horizontal = 24.dp, vertical = 28.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Column {
@@ -451,10 +475,10 @@ private fun UsernameOnboardingContent(
                 )
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
             Text(
-                text = "Choose your handle",
+                text = "Set up your profile",
                 color = Color.White,
                 fontSize = 24.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -462,7 +486,7 @@ private fun UsernameOnboardingContent(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Friends will find and nudge you with this handle. Lowercase letters, numbers, and underscores only (3–24 characters).",
+                text = "Choose your @handle and bedtime schedule so tracking and morning backfill are accurate from night one.",
                 color = Slate400,
                 fontSize = 12.sp,
                 lineHeight = 18.sp,
@@ -494,7 +518,7 @@ private fun UsernameOnboardingContent(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             OutlinedTextField(
                 value = username,
@@ -531,7 +555,7 @@ private fun UsernameOnboardingContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = if (username.length < 3) "At least 3 characters" else "Looks good",
+                    text = if (username.length < 3) "At least 3 characters (letters, digits, _)" else "Handle looks good",
                     color = Slate500,
                     fontSize = 11.sp,
                 )
@@ -543,21 +567,129 @@ private fun UsernameOnboardingContent(
                 )
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // Bedtime Schedule setup card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Obsidian900.copy(alpha = 0.88f))
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NightsStay,
+                            contentDescription = null,
+                            tint = Moon300,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "YOUR BEDTIME SCHEDULE",
+                            color = Slate300,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.7.sp,
+                        )
+                    }
+                    Text(
+                        text = initialSchedule.zoneId.id,
+                        color = Slate500,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OnboardingTimeTile(
+                        label = "BEDTIME START",
+                        timeText = "%02d:%02d".format(startHour, startMinute),
+                        onClick = { editingTimeTarget = "start" },
+                        modifier = Modifier.weight(1f),
+                    )
+                    OnboardingTimeTile(
+                        label = "WAKE TIME",
+                        timeText = "%02d:%02d".format(endHour, endMinute),
+                        onClick = { editingTimeTarget = "end" },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Grace Buffer", color = Slate300, fontSize = 12.sp)
+                        Text(
+                            text = "$graceMin min",
+                            color = Champagne300,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Slider(
+                        value = graceMin.toFloat(),
+                        onValueChange = { graceMin = it.roundToInt().coerceIn(0, 30) },
+                        valueRange = 0f..30f,
+                        steps = 29,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Moon400,
+                            activeTrackColor = Moon500,
+                            inactiveTrackColor = Obsidian800,
+                            activeTickColor = Color.Transparent,
+                            inactiveTickColor = Color.Transparent,
+                        ),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("0m (Strict)", color = Slate500, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                        Text("15m", color = Slate500, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                        Text("30m", color = Slate500, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                    }
+                }
+
+                Text(
+                    text = "You can adjust this anytime outside your active bedtime window.",
+                    color = Slate500,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
 
             GradientPrimaryButton(
                 enabled = valid && !isLoading,
                 loading = isLoading,
-                loadingLabel = "Checking handle…",
+                loadingLabel = "Saving profile…",
                 label = "Continue",
-                onClick = { onConfirmUsername(username) },
+                onClick = {
+                    onConfirmOnboarding(username, startHour, startMinute, endHour, endMinute, graceMin)
+                },
             )
         }
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 24.dp),
+                .padding(top = 20.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -570,6 +702,98 @@ private fun UsernameOnboardingContent(
                     .padding(horizontal = 8.dp, vertical = 6.dp),
             )
         }
+    }
+
+    editingTimeTarget?.let { target ->
+        val initialHour = if (target == "start") startHour else endHour
+        val initialMinute = if (target == "start") startMinute else endMinute
+        val pickerState = rememberTimePickerState(
+            initialHour = initialHour,
+            initialMinute = initialMinute,
+            is24Hour = true,
+        )
+        AlertDialog(
+            onDismissRequest = { editingTimeTarget = null },
+            containerColor = Obsidian900,
+            title = {
+                Text(
+                    text = if (target == "start") "Select Bedtime Start" else "Select Wake Time",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                TimePicker(
+                    state = pickerState,
+                    colors = TimePickerDefaults.colors(
+                        clockDialColor = Obsidian800,
+                        clockDialSelectedContentColor = Color.White,
+                        clockDialContentColor = Slate300,
+                        selectorColor = Moon500,
+                        containerColor = Obsidian900,
+                        timeSelectorSelectedContainerColor = Moon500.copy(alpha = 0.28f),
+                        timeSelectorContainerColor = Obsidian800,
+                        timeSelectorSelectedContentColor = Color.White,
+                        timeSelectorContentColor = Slate300,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (target == "start") {
+                            startHour = pickerState.hour
+                            startMinute = pickerState.minute
+                        } else {
+                            endHour = pickerState.hour
+                            endMinute = pickerState.minute
+                        }
+                        editingTimeTarget = null
+                    },
+                ) {
+                    Text("Set", color = Moon300, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingTimeTarget = null }) {
+                    Text("Cancel", color = Slate400)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun OnboardingTimeTile(
+    label: String,
+    timeText: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(Obsidian950)
+            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+    ) {
+        Text(
+            text = label,
+            color = Slate400,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.5.sp,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = timeText,
+            color = Color.White,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 

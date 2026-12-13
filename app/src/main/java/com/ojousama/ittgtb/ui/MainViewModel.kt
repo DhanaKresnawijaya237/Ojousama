@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.FileOutputStream
 import java.time.Instant
@@ -415,18 +416,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun signOut() {
         liveWs.disconnect()
-        authManager.signOut()
-        refreshAuthIdentityState()
-        _userProfile.value = null
-        _liveFriends.value = emptyList()
-        _friendsList.value = FriendsListResponse()
-        _searchResults.value = emptyList()
-        _analyticsTarget.value = null
-        _analyticsSummary.value = null
-        _analyticsBlockedReason.value = null
-        _selectedNightDetail.value = null
-        _authError.value = null
-        showToast("Signed out.")
+        viewModelScope.launch {
+            // Best-effort: clear this device's FCM token on the backend before dropping Firebase auth
+            if (_isSignedIn.value) {
+                withTimeoutOrNull(3_000L) {
+                    runCatching {
+                        apiClient.updateSettings(UpdateSettingsRequest(fcmToken = ""))
+                    }
+                }
+            }
+            authManager.signOut()
+            refreshAuthIdentityState()
+            _userProfile.value = null
+            _liveFriends.value = emptyList()
+            _friendsList.value = FriendsListResponse()
+            _searchResults.value = emptyList()
+            _analyticsTarget.value = null
+            _analyticsSummary.value = null
+            _analyticsBlockedReason.value = null
+            _selectedNightDetail.value = null
+            _authError.value = null
+            showToast("Signed out.")
+        }
     }
 
     fun saveLocalAvatar(uri: Uri) {

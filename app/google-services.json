@@ -22,6 +22,14 @@
           }
         },
         {
+          "client_id": "292531602215-jiec0st2ksrbngp2pl6d45dvkmvnh3sp.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.ojousama.ittgtb",
+            "certificate_hash": "0884fc127065ef3c8523bad9e72dd19562713fd5"
+          }
+        },
+        {
           "client_id": "292531602215-nv65kh1ri7m4bfl0t8ob3634j0mbvin9.apps.googleusercontent.com",
           "client_type": 3
         }

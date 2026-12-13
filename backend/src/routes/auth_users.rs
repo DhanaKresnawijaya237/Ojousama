@@ -163,6 +163,19 @@ pub async fn create_or_sync_session(
         .map_err(map_unique_username_err)?
     };
 
+    // Unbind this physical device's FCM token from any other account on the same phone
+    if let Some(ref token) = user.fcm_token {
+        if !token.trim().is_empty() {
+            let _ = sqlx::query(
+                "UPDATE users SET fcm_token = NULL WHERE fcm_token = $1 AND id <> $2",
+            )
+            .bind(token)
+            .bind(user.id)
+            .execute(&state.db)
+            .await;
+        }
+    }
+
     Ok(Json(AuthSessionResponse {
         user: UserProfileDto::from(&user),
         server_now: Utc::now(),
@@ -219,7 +232,11 @@ pub async fn update_settings(
         }
     }
 
-    let new_fcm = payload.fcm_token.or(user.fcm_token);
+    let new_fcm = match payload.fcm_token {
+        Some(raw) if raw.trim().is_empty() => None, // explicit clear on sign-out
+        Some(raw) => Some(raw),
+        None => user.fcm_token,
+    };
     let new_share_stats = payload
         .share_stats_with_friends
         .unwrap_or(user.share_stats_with_friends);
@@ -261,6 +278,18 @@ pub async fn update_settings(
     .fetch_one(&state.db)
     .await
     .map_err(map_unique_username_err)?;
+
+    if let Some(ref token) = updated.fcm_token {
+        if !token.trim().is_empty() {
+            let _ = sqlx::query(
+                "UPDATE users SET fcm_token = NULL WHERE fcm_token = $1 AND id <> $2",
+            )
+            .bind(token)
+            .bind(updated.id)
+            .execute(&state.db)
+            .await;
+        }
+    }
 
     Ok(Json(UserProfileDto::from(&updated)))
 }

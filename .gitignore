@@ -13,6 +13,7 @@ captures/
 *.dex
 *.keystore
 *.jks
+keystore.properties
 
 # Spec (local only)
 ojousama_spec.md

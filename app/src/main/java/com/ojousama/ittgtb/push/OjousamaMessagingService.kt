@@ -68,6 +68,11 @@ class OjousamaMessagingService : FirebaseMessagingService() {
                 )
                 WidgetUpdater.refreshFromNetworkAsync(this)
             }
+
+            "widget_sync" -> {
+                // Silent data-only push when a breaching friend locks their phone to sleep
+                WidgetUpdater.refreshFromNetworkAsync(this)
+            }
         }
     }
 }

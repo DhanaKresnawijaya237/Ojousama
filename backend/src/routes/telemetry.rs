@@ -110,6 +110,9 @@ pub async fn ingest_state(
             let elapsed_sec = (clamped_elapsed / 1000) as i64;
             let _ = maybe_dispatch_breach_alert(&state, &user, &sched, now, app_label, elapsed_sec)
                 .await;
+        } else if in_bedtime && !payload.is_screen_on && payload.tracking_health == "ok" {
+            // Silent data-only widget refresh when a breaching friend locks their phone to sleep
+            let _ = maybe_dispatch_silent_widget_sync(&state, &user).await;
         }
     }
 
@@ -344,5 +347,69 @@ async fn maybe_dispatch_breach_alert(
         targets,
     };
     dispatch_or_enqueue_fcm(state, job, delay_sec).await;
+    Ok(true)
+}
+
+/// Sends a silent data-only FCM ping (`type = "widget_sync"`, NORMAL priority, no notification)
+/// to accepted friends when a user who recently triggered a bedtime breach locks their phone,
+/// so home screen widgets flip back to "All Asleep" automatically.
+async fn maybe_dispatch_silent_widget_sync(
+    state: &AppState,
+    user: &UserRow,
+) -> Result<bool, AppError> {
+    if !state.presence.is_breach_on_cooldown(user.id).await? {
+        return Ok(false);
+    }
+
+    let friends = sqlx::query_as::<_, FriendAlertTargetRow>(
+        "SELECT u.id, u.fcm_token, u.timezone, u.bedtime_start, u.bedtime_end
+         FROM friendships f
+         JOIN users u ON u.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END
+         WHERE (f.requester_id = $1 OR f.addressee_id = $1)
+           AND f.status = 'accepted'
+           AND u.fcm_token IS NOT NULL
+           AND u.fcm_token <> ''",
+    )
+    .bind(user.id)
+    .fetch_all(&state.db)
+    .await?;
+
+    if friends.is_empty() {
+        return Ok(false);
+    }
+
+    let collapse_key = format!("widget_sync_{}", user.id);
+    let targets: Vec<FcmRecipientJob> = friends
+        .into_iter()
+        .filter_map(|f| {
+            let token = f.fcm_token?;
+            let mut data = HashMap::new();
+            data.insert("type".into(), "widget_sync".into());
+            data.insert("user_id".into(), user.id.to_string());
+
+            Some(FcmRecipientJob {
+                receiver_user_id: f.id,
+                message: FcmMessageTarget {
+                    fcm_token: token,
+                    high_priority: false,
+                    collapse_key: Some(collapse_key.clone()),
+                    channel_id: String::new(),
+                    title: String::new(),
+                    body: String::new(),
+                    data,
+                },
+            })
+        })
+        .collect();
+
+    if targets.is_empty() {
+        return Ok(false);
+    }
+
+    let job = FcmDispatchJob {
+        kind: "widget_sync".into(),
+        targets,
+    };
+    dispatch_or_enqueue_fcm(state, job, None).await;
     Ok(true)
 }

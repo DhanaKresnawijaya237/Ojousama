@@ -46,7 +46,7 @@ Ojousama/
 ├── app/                      # Native Android client (Kotlin + Jetpack Compose)
 │   ├── build.gradle.kts      # App module Gradle configuration
 │   └── google-services.json  # Firebase Android configuration
-├── backend/                  # Rust API & WebSocket server (Axum + Tokio) [in progress]
+├── backend/                  # Rust API & WebSocket server (Axum + Tokio + SQLx)
 ├── gradle/                   # Version catalog (libs.versions.toml) & wrapper config
 ├── build.gradle.kts          # Root Gradle configuration
 ├── settings.gradle.kts       # Gradle settings

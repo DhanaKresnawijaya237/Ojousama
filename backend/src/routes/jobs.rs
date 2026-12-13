@@ -1,5 +1,6 @@
 use crate::error::AppError;
 use crate::fcm::FcmSendOutcome;
+use crate::finalizer::{maintain_usage_partitions, sweep_unfinalized_nights};
 use crate::qstash::FcmDispatchJob;
 use crate::state::AppState;
 use axum::body::Bytes;
@@ -38,6 +39,38 @@ pub async fn handle_fcm_job(
         "sent": sent,
         "retryable_failures": retryable_failures
     })))
+}
+
+/// QStash 30-minute cron: jittered sweep finalizing unfinalized nights (spec §8.1).
+pub async fn handle_finalize_nights_cron(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, AppError> {
+    let sig = headers
+        .get("upstash-signature")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| AppError::Unauthorized("missing Upstash-Signature header".into()))?;
+    state.qstash.verify_signature(sig, &body)?;
+
+    let finalized = sweep_unfinalized_nights(&state).await?;
+    Ok(Json(json!({ "finalized": finalized })))
+}
+
+/// QStash monthly cron: pre-creates upcoming monthly partitions & drops >90d partitions (spec §8.2).
+pub async fn handle_maintain_partitions_cron(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, AppError> {
+    let sig = headers
+        .get("upstash-signature")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| AppError::Unauthorized("missing Upstash-Signature header".into()))?;
+    state.qstash.verify_signature(sig, &body)?;
+
+    let (ensured, dropped) = maintain_usage_partitions(&state.db).await?;
+    Ok(Json(json!({ "partitions_ensured": ensured, "partitions_dropped": dropped })))
 }
 
 /// Enqueues via QStash if `PUBLIC_BASE_URL` + QStash token are configured, otherwise

@@ -36,6 +36,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ojousama.ittgtb.tracking.PermissionChecker
+import com.ojousama.ittgtb.ui.screens.AnalyticsScreen
 import com.ojousama.ittgtb.ui.screens.AuthScreen
 import com.ojousama.ittgtb.ui.screens.FriendsDashboardScreen
 import com.ojousama.ittgtb.ui.screens.MonitorScreen
@@ -82,6 +83,10 @@ private fun OjousamaRoot(
     val wsState by viewModel.wsState.collectAsState()
     val clockOffsetMs by viewModel.clockOffsetMs.collectAsState()
     val isRefreshingFriends by viewModel.isRefreshingFriends.collectAsState()
+    val analyticsDays by viewModel.analyticsDays.collectAsState()
+    val analyticsSummary by viewModel.analyticsSummary.collectAsState()
+    val selectedNightDetail by viewModel.selectedNightDetail.collectAsState()
+    val isLoadingAnalytics by viewModel.isLoadingAnalytics.collectAsState()
 
     val trackerState by viewModel.trackerState.collectAsState()
     val permissions by viewModel.permissions.collectAsState()
@@ -158,19 +163,28 @@ private fun OjousamaRoot(
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Text("🌙") },
-                    label = { Text("Monitor") },
+                    onClick = {
+                        selectedTab = 1
+                        viewModel.loadAnalytics()
+                    },
+                    icon = { Text("📊") },
+                    label = { Text("Stats") },
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Text(if (permissions.allCoreGranted) "✓" else "!") },
-                    label = { Text("Setup") },
+                    icon = { Text("🌙") },
+                    label = { Text("Monitor") },
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
+                    icon = { Text(if (permissions.allCoreGranted) "✓" else "!") },
+                    label = { Text("Setup") },
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
                     icon = { Text("⚙") },
                     label = { Text("Settings") },
                 )
@@ -197,7 +211,18 @@ private fun OjousamaRoot(
                     onNudgeFriend = { uid, uname, app -> viewModel.sendNudge(uid, uname, app) },
                 )
 
-                1 -> MonitorScreen(
+                1 -> AnalyticsScreen(
+                    summary = analyticsSummary,
+                    selectedDays = analyticsDays,
+                    nightDetail = selectedNightDetail,
+                    isLoading = isLoadingAnalytics,
+                    onSelectDays = { days -> viewModel.loadAnalytics(days) },
+                    onRefresh = { viewModel.loadAnalytics() },
+                    onSelectNight = { nightDate -> viewModel.loadNightDetail(nightDate) },
+                    onCloseNightDetail = { viewModel.clearNightDetail() },
+                )
+
+                2 -> MonitorScreen(
                     trackerState = trackerState,
                     permissions = permissions,
                     schedule = schedule,
@@ -207,10 +232,10 @@ private fun OjousamaRoot(
                     onStartService = { viewModel.startMonitoring() },
                     onStopService = { viewModel.stopMonitoring() },
                     onRunBackfill = { viewModel.runManualBackfill() },
-                    onOpenSetupTab = { selectedTab = 2 },
+                    onOpenSetupTab = { selectedTab = 3 },
                 )
 
-                2 -> SetupChecklistScreen(
+                3 -> SetupChecklistScreen(
                     permissions = permissions,
                     oemProfile = viewModel.oemProfile,
                     onRequestUsageAccess = {
@@ -240,7 +265,7 @@ private fun OjousamaRoot(
                     onRefreshStatus = { viewModel.refreshPermissions() },
                 )
 
-                3 -> SettingsAndLogsScreen(
+                4 -> SettingsAndLogsScreen(
                     userProfile = userProfile,
                     apiBaseUrl = apiBaseUrl,
                     schedule = schedule,

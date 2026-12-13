@@ -1,3 +1,4 @@
+pub mod analytics;
 pub mod auth_users;
 pub mod friends;
 pub mod jobs;
@@ -31,8 +32,13 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/telemetry/sessions", post(telemetry::ingest_sessions))
         // Social Nudges
         .route("/v1/nudges", post(nudges::send_nudge))
-        // Internal QStash Worker Endpoints
+        // Streaks & Historical Analytics
+        .route("/v1/analytics/summary", get(analytics::get_analytics_summary))
+        .route("/v1/analytics/night/{night_date}", get(analytics::get_night_detail))
+        // Internal QStash Worker & Cron Endpoints
         .route("/internal/jobs/fcm", post(jobs::handle_fcm_job))
+        .route("/internal/cron/finalize-nights", post(jobs::handle_finalize_nights_cron))
+        .route("/internal/cron/maintain-partitions", post(jobs::handle_maintain_partitions_cron))
         // Foreground WebSocket
         .route("/v1/ws", get(ws::ws_handler))
         .with_state(state)

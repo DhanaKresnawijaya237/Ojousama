@@ -202,6 +202,77 @@ pub struct SendNudgeResponse {
     pub cooldown_sec: i64,
 }
 
+#[derive(Debug, Serialize)]
+pub struct HeatmapDayDto {
+    pub night_date: String,
+    pub outcome: String,
+    pub total_bedtime_usage_sec: i32,
+    pub streak_after_night: i32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NightlySummaryDto {
+    pub night_date: String,
+    pub bedtime_target_start: DateTime<Utc>,
+    pub bedtime_target_end: DateTime<Utc>,
+    pub total_bedtime_usage_sec: i32,
+    pub unlock_count: i32,
+    pub last_active_at: Option<DateTime<Utc>>,
+    pub top_app_label: Option<String>,
+    pub outcome: String,
+    pub streak_after_night: i32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CulpritAppDto {
+    pub app_label: String,
+    pub total_duration_sec: i64,
+    pub session_count: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AnalyticsSummaryResponse {
+    pub current_streak: i32,
+    pub longest_streak: i32,
+    pub bedtime_start: String,
+    pub bedtime_end: String,
+    pub grace_minutes: i32,
+    pub timezone: String,
+    pub days: i64,
+    pub heatmap: Vec<HeatmapDayDto>,
+    pub nights: Vec<NightlySummaryDto>,
+    pub top_culprit_apps: Vec<CulpritAppDto>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NightSessionDto {
+    pub id: i64,
+    pub app_label: String,
+    pub started_at: DateTime<Utc>,
+    pub ended_at: DateTime<Utc>,
+    pub duration_sec: i32,
+    pub during_bedtime: bool,
+    pub source: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NightNudgeDto {
+    pub id: i64,
+    pub sender_username: String,
+    pub app_context: Option<String>,
+    pub message: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NightDetailResponse {
+    pub night_date: String,
+    pub summary: Option<NightlySummaryDto>,
+    pub sessions: Vec<NightSessionDto>,
+    pub nudges: Vec<NightNudgeDto>,
+    pub top_apps: Vec<CulpritAppDto>,
+}
+
 /// Real-time server -> client WebSocket protocol (spec §7.2)
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]

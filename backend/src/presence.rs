@@ -180,6 +180,26 @@ impl PresenceStore {
         Ok(())
     }
 
+    pub async fn is_night_unverified(
+        &self,
+        user_id: Uuid,
+        night_date: &str,
+    ) -> Result<bool, AppError> {
+        let key = format!("unverified:{user_id}:{night_date}");
+        let mut conn = self.conn.clone();
+        let exists: i32 = redis::cmd("EXISTS").arg(&key).query_async(&mut conn).await?;
+        Ok(exists == 1)
+    }
+
+    pub async fn get_last_seen(&self, user_id: Uuid) -> Result<Option<DateTime<Utc>>, AppError> {
+        let key = format!("last_seen:{user_id}");
+        let mut conn = self.conn.clone();
+        let val: Option<String> = redis::cmd("GET").arg(&key).query_async(&mut conn).await?;
+        Ok(val
+            .and_then(|s| s.parse::<i64>().ok())
+            .and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0)))
+    }
+
     pub async fn is_breach_on_cooldown(&self, user_id: Uuid) -> Result<bool, AppError> {
         let key = format!("alert_cd:{user_id}");
         let mut conn = self.conn.clone();

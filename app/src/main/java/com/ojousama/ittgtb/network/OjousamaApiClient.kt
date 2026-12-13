@@ -112,6 +112,12 @@ class OjousamaApiClient(
             json.encodeToString(SendNudgeRequest.serializer(), req),
         )
 
+    suspend fun getAnalyticsSummary(days: Int = 30): AnalyticsSummaryResponse =
+        requestJson("GET", "/v1/analytics/summary?days=$days", null)
+
+    suspend fun getNightDetail(nightDate: String): NightDetailResponse =
+        requestJson("GET", "/v1/analytics/night/$nightDate", null)
+
     private suspend inline fun <reified T> requestJson(
         method: String,
         path: String,

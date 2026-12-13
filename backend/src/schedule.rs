@@ -89,6 +89,19 @@ pub fn is_in_bedtime(instant: DateTime<Utc>, schedule: &BedtimeSchedule) -> bool
     instant >= w.bedtime_start && instant < w.bedtime_end
 }
 
+/// Returns the most recent `night_date` whose `bedtime_end` has already passed as of `now`.
+pub fn latest_completed_night_date(now: DateTime<Utc>, schedule: &BedtimeSchedule) -> NaiveDate {
+    let today = now.with_timezone(&schedule.tz).date_naive();
+    for offset in [0i64, 1, 2] {
+        let candidate = today - Duration::days(offset);
+        let w = window_for_night(candidate, schedule);
+        if now >= w.bedtime_end {
+            return candidate;
+        }
+    }
+    today - Duration::days(1)
+}
+
 /// Splits an uploaded session along `[bedtime_start - 1h, bedtime_start, bedtime_end]`
 /// boundaries and retains only segments inside the capture window `[bedtime_start - 1h, bedtime_end]`
 /// (spec §6.3 bedtime-only storage).

@@ -9,10 +9,12 @@ import com.ojousama.ittgtb.data.TrackerLogEntity
 import com.ojousama.ittgtb.data.TrackerPreferences
 import com.ojousama.ittgtb.data.TrackingDatabase
 import com.ojousama.ittgtb.data.UsageSessionEntity
+import com.ojousama.ittgtb.network.AnalyticsSummaryResponse
 import com.ojousama.ittgtb.network.AuthSessionRequest
 import com.ojousama.ittgtb.network.FriendLiveStateDto
 import com.ojousama.ittgtb.network.FriendsListResponse
 import com.ojousama.ittgtb.network.LivePresenceWebSocket
+import com.ojousama.ittgtb.network.NightDetailResponse
 import com.ojousama.ittgtb.network.OjousamaApiClient
 import com.ojousama.ittgtb.network.SendNudgeRequest
 import com.ojousama.ittgtb.network.TelemetryUploader
@@ -120,6 +122,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _clockOffsetMs = MutableStateFlow(0L)
     val clockOffsetMs: StateFlow<Long> = _clockOffsetMs.asStateFlow()
+
+    // Phase 4 Analytics & Streaks state
+    private val _analyticsDays = MutableStateFlow(30)
+    val analyticsDays: StateFlow<Int> = _analyticsDays.asStateFlow()
+
+    private val _analyticsSummary = MutableStateFlow<AnalyticsSummaryResponse?>(null)
+    val analyticsSummary: StateFlow<AnalyticsSummaryResponse?> = _analyticsSummary.asStateFlow()
+
+    private val _selectedNightDetail = MutableStateFlow<NightDetailResponse?>(null)
+    val selectedNightDetail: StateFlow<NightDetailResponse?> = _selectedNightDetail.asStateFlow()
+
+    private val _isLoadingAnalytics = MutableStateFlow(false)
+    val isLoadingAnalytics: StateFlow<Boolean> = _isLoadingAnalytics.asStateFlow()
 
     init {
         loadInstalledApps()
@@ -380,6 +395,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _statusBanner.value = e.message ?: "Could not nudge @$username"
             }
         }
+    }
+
+    fun loadAnalytics(days: Int = _analyticsDays.value) {
+        if (!_isSignedIn.value) return
+        _analyticsDays.value = days
+        viewModelScope.launch {
+            _isLoadingAnalytics.value = true
+            try {
+                val summary = apiClient.getAnalyticsSummary(days)
+                _analyticsSummary.value = summary
+                // Keep cached profile streaks fresh
+                _userProfile.value = _userProfile.value?.copy(
+                    currentStreak = summary.currentStreak,
+                    longestStreak = summary.longestStreak,
+                )
+            } catch (e: Exception) {
+                _statusBanner.value = "Analytics load failed: ${e.message}"
+            } finally {
+                _isLoadingAnalytics.value = false
+            }
+        }
+    }
+
+    fun loadNightDetail(nightDate: String) {
+        if (!_isSignedIn.value) return
+        viewModelScope.launch {
+            _isLoadingAnalytics.value = true
+            try {
+                _selectedNightDetail.value = apiClient.getNightDetail(nightDate)
+            } catch (e: Exception) {
+                _statusBanner.value = "Could not load night $nightDate: ${e.message}"
+            } finally {
+                _isLoadingAnalytics.value = false
+            }
+        }
+    }
+
+    fun clearNightDetail() {
+        _selectedNightDetail.value = null
     }
 
     private fun applyWsDelta(msg: WsIncomingMessage) {

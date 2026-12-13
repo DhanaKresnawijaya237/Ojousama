@@ -1,6 +1,7 @@
 use crate::auth::AuthUser;
 use crate::error::AppError;
 use crate::fcm::FcmMessageTarget;
+use crate::finalizer::finalize_night_for_user;
 use crate::models::{
     TelemetryHeartbeatRequest, TelemetryHeartbeatResponse, TelemetrySessionsBatchRequest,
     TelemetrySessionsBatchResponse, TelemetryStateRequest, TelemetryStateResponse, UserRow,
@@ -14,8 +15,8 @@ use crate::schedule::{is_in_bedtime, night_date_for, split_for_storage, BedtimeS
 use crate::state::AppState;
 use axum::extract::State;
 use axum::Json;
-use chrono::{DateTime, Duration, NaiveTime, Timelike, Utc};
-use std::collections::HashMap;
+use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Timelike, Utc};
+use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 
 #[derive(sqlx::FromRow)]
@@ -164,6 +165,7 @@ pub async fn ingest_sessions(
 
     let sched = BedtimeSchedule::parse(user.bedtime_start, user.bedtime_end, &user.timezone);
     let mut inserted_rows = 0usize;
+    let mut touched_nights: BTreeSet<NaiveDate> = BTreeSet::new();
 
     for session in &payload.sessions {
         if session.ended_at <= session.started_at {
@@ -205,8 +207,16 @@ pub async fn ingest_sessions(
             .execute(&state.db)
             .await?;
 
-            inserted_rows += res.rows_affected() as usize;
+            if res.rows_affected() > 0 {
+                inserted_rows += res.rows_affected() as usize;
+                touched_nights.insert(seg.night_date);
+            }
         }
+    }
+
+    // Retroactive Airplane Mode / late backfill recompute (spec §5.5 & §8.2)
+    for night_date in touched_nights {
+        let _ = finalize_night_for_user(&state, &user, night_date, true, true).await;
     }
 
     Ok(Json(TelemetrySessionsBatchResponse {

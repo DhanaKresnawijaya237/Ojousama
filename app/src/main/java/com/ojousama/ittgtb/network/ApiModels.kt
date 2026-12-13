@@ -153,6 +153,77 @@ data class SendNudgeResponse(
 )
 
 @Serializable
+data class HeatmapDayDto(
+    @SerialName("night_date") val nightDate: String,
+    val outcome: String, // "passed" | "failed" | "unverified"
+    @SerialName("total_bedtime_usage_sec") val totalBedtimeUsageSec: Int,
+    @SerialName("streak_after_night") val streakAfterNight: Int,
+)
+
+@Serializable
+data class NightlySummaryDto(
+    @SerialName("night_date") val nightDate: String,
+    @SerialName("bedtime_target_start") val bedtimeTargetStart: String,
+    @SerialName("bedtime_target_end") val bedtimeTargetEnd: String,
+    @SerialName("total_bedtime_usage_sec") val totalBedtimeUsageSec: Int,
+    @SerialName("unlock_count") val unlockCount: Int,
+    @SerialName("last_active_at") val lastActiveAt: String? = null,
+    @SerialName("top_app_label") val topAppLabel: String? = null,
+    val outcome: String,
+    @SerialName("streak_after_night") val streakAfterNight: Int,
+)
+
+@Serializable
+data class CulpritAppDto(
+    @SerialName("app_label") val appLabel: String,
+    @SerialName("total_duration_sec") val totalDurationSec: Long,
+    @SerialName("session_count") val sessionCount: Long,
+)
+
+@Serializable
+data class AnalyticsSummaryResponse(
+    @SerialName("current_streak") val currentStreak: Int,
+    @SerialName("longest_streak") val longestStreak: Int,
+    @SerialName("bedtime_start") val bedtimeStart: String,
+    @SerialName("bedtime_end") val bedtimeEnd: String,
+    @SerialName("grace_minutes") val graceMinutes: Int,
+    val timezone: String,
+    val days: Int,
+    val heatmap: List<HeatmapDayDto> = emptyList(),
+    val nights: List<NightlySummaryDto> = emptyList(),
+    @SerialName("top_culprit_apps") val topCulpritApps: List<CulpritAppDto> = emptyList(),
+)
+
+@Serializable
+data class NightSessionDto(
+    val id: Long,
+    @SerialName("app_label") val appLabel: String,
+    @SerialName("started_at") val startedAt: String,
+    @SerialName("ended_at") val endedAt: String,
+    @SerialName("duration_sec") val durationSec: Int,
+    @SerialName("during_bedtime") val duringBedtime: Boolean,
+    val source: String,
+)
+
+@Serializable
+data class NightNudgeDto(
+    val id: Long,
+    @SerialName("sender_username") val senderUsername: String,
+    @SerialName("app_context") val appContext: String? = null,
+    val message: String? = null,
+    @SerialName("created_at") val createdAt: String,
+)
+
+@Serializable
+data class NightDetailResponse(
+    @SerialName("night_date") val nightDate: String,
+    val summary: NightlySummaryDto? = null,
+    val sessions: List<NightSessionDto> = emptyList(),
+    val nudges: List<NightNudgeDto> = emptyList(),
+    @SerialName("top_apps") val topApps: List<CulpritAppDto> = emptyList(),
+)
+
+@Serializable
 data class WsIncomingMessage(
     val type: String,
     @SerialName("server_now") val serverNow: String? = null,

@@ -3,6 +3,7 @@ mod config;
 mod error;
 mod event_bus;
 mod fcm;
+mod finalizer;
 mod models;
 mod presence;
 mod qstash;

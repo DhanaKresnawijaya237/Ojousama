@@ -13,6 +13,20 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+const MAX_ACCEPTED_FRIENDS: i64 = 20;
+const MAX_PENDING_OUTGOING_REQUESTS: i64 = 20;
+
+async fn count_accepted_friends(db: &PgPool, user_id: Uuid) -> Result<i64, AppError> {
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM friendships
+         WHERE (requester_id = $1 OR addressee_id = $1) AND status = 'accepted'",
+    )
+    .bind(user_id)
+    .fetch_one(db)
+    .await?;
+    Ok(count)
+}
+
 #[derive(sqlx::FromRow)]
 struct FriendRow {
     friendship_id: Uuid,
@@ -146,6 +160,28 @@ pub async fn send_friend_request(
         };
     }
 
+    if count_accepted_friends(&state.db, me.id).await? >= MAX_ACCEPTED_FRIENDS {
+        return Err(AppError::Conflict(format!(
+            "You've reached the maximum of {MAX_ACCEPTED_FRIENDS} friends"
+        )));
+    }
+    let outgoing_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM friendships WHERE requester_id = $1 AND status = 'pending'",
+    )
+    .bind(me.id)
+    .fetch_one(&state.db)
+    .await?;
+    if outgoing_count >= MAX_PENDING_OUTGOING_REQUESTS {
+        return Err(AppError::Conflict(format!(
+            "Too many pending outgoing friend requests (max {MAX_PENDING_OUTGOING_REQUESTS})"
+        )));
+    }
+    if count_accepted_friends(&state.db, target_id).await? >= MAX_ACCEPTED_FRIENDS {
+        return Err(AppError::Conflict(format!(
+            "@{target_username} has reached the maximum of {MAX_ACCEPTED_FRIENDS} friends"
+        )));
+    }
+
     let friendship_id: Uuid = sqlx::query_scalar(
         "INSERT INTO friendships (requester_id, addressee_id, status)
          VALUES ($1, $2, 'pending')
@@ -167,6 +203,30 @@ pub async fn accept_friend_request(
     AuthUser(me): AuthUser,
     Path(friendship_id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
+    let requester_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT requester_id FROM friendships
+         WHERE id = $1 AND addressee_id = $2 AND status = 'pending'",
+    )
+    .bind(friendship_id)
+    .bind(me.id)
+    .fetch_optional(&state.db)
+    .await?;
+
+    let Some(requester_id) = requester_id else {
+        return Err(AppError::NotFound("pending incoming friend request not found".into()));
+    };
+
+    if count_accepted_friends(&state.db, me.id).await? >= MAX_ACCEPTED_FRIENDS {
+        return Err(AppError::Conflict(format!(
+            "You've reached the maximum of {MAX_ACCEPTED_FRIENDS} friends"
+        )));
+    }
+    if count_accepted_friends(&state.db, requester_id).await? >= MAX_ACCEPTED_FRIENDS {
+        return Err(AppError::Conflict(format!(
+            "That user has already reached the maximum of {MAX_ACCEPTED_FRIENDS} friends"
+        )));
+    }
+
     let updated: Option<Uuid> = sqlx::query_scalar(
         "UPDATE friendships
          SET status = 'accepted'

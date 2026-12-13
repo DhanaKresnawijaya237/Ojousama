@@ -2,8 +2,10 @@ mod auth;
 mod config;
 mod error;
 mod event_bus;
+mod fcm;
 mod models;
 mod presence;
+mod qstash;
 mod routes;
 mod schedule;
 mod state;
@@ -11,7 +13,9 @@ mod state;
 use crate::auth::FirebaseAuthVerifier;
 use crate::config::AppConfig;
 use crate::event_bus::InMemoryEventBus;
+use crate::fcm::FcmClient;
 use crate::presence::PresenceStore;
+use crate::qstash::QStashClient;
 use crate::state::AppState;
 use sqlx::postgres::PgPoolOptions;
 use std::net::SocketAddr;
@@ -49,11 +53,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let presence = PresenceStore::connect(&cfg.redis_url).await?;
     presence.ping().await?;
 
+    let fcm = FcmClient::from_path(cfg.firebase_service_account_path.as_deref());
+    let qstash = QStashClient::new(
+        cfg.qstash_url,
+        cfg.qstash_token,
+        cfg.qstash_current_signing_key,
+        cfg.qstash_next_signing_key,
+        cfg.public_base_url,
+    );
+    tracing::info!(
+        fcm_configured = fcm.is_configured(),
+        qstash_enqueue_enabled = qstash.can_enqueue(),
+        "Initialized push delivery clients"
+    );
+
     let state = AppState {
         db,
         presence,
         auth: FirebaseAuthVerifier::new(cfg.firebase_project_id, cfg.dev_auth_bypass),
         event_bus: Arc::new(InMemoryEventBus::new()),
+        fcm,
+        qstash,
     };
 
     let app = routes::build_router(state)

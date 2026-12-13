@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -69,6 +70,7 @@ fun FriendsDashboardScreen(
     onAcceptRequest: (String) -> Unit,
     onDeclineRequest: (String) -> Unit,
     onRemoveFriend: (String) -> Unit,
+    onNudgeFriend: (userId: String, username: String, appContext: String?) -> Unit,
 ) {
     var localNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -311,6 +313,7 @@ fun FriendsDashboardScreen(
                 LiveFriendCard(
                     friend = friend,
                     serverNowMs = serverNowMs,
+                    onNudge = { onNudgeFriend(friend.userId, friend.username, friend.appLabel) },
                     onRemove = friendshipId?.let { id -> { onRemoveFriend(id) } },
                 )
             }
@@ -322,6 +325,7 @@ fun FriendsDashboardScreen(
 private fun LiveFriendCard(
     friend: FriendLiveStateDto,
     serverNowMs: Long,
+    onNudge: () -> Unit,
     onRemove: (() -> Unit)?,
 ) {
     val staleAfterMs = parseIsoMs(friend.staleAfter)
@@ -435,10 +439,32 @@ private fun LiveFriendCard(
                     text = "Bedtime ${friend.bedtimeStart} – ${friend.bedtimeEnd} (${friend.timezone})",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
+                    modifier = Modifier.weight(1f),
                 )
-                if (onRemove != null) {
-                    TextButton(onClick = onRemove) {
-                        Text("Remove", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (friend.isScreenOn || isBreaching) {
+                        Button(
+                            onClick = onNudge,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isBreaching) RoseAlert else LavenderAccent,
+                                contentColor = Color(0xFF120B1E),
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = "Nudge",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    if (onRemove != null) {
+                        TextButton(onClick = onRemove) {
+                            Text("Remove", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }

@@ -105,6 +105,13 @@ class OjousamaApiClient(
             )
         }
 
+    suspend fun sendNudge(req: SendNudgeRequest): SendNudgeResponse =
+        requestJson(
+            "POST",
+            "/v1/nudges",
+            json.encodeToString(SendNudgeRequest.serializer(), req),
+        )
+
     private suspend inline fun <reified T> requestJson(
         method: String,
         path: String,

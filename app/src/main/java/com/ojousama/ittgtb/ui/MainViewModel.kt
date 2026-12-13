@@ -14,6 +14,7 @@ import com.ojousama.ittgtb.network.FriendLiveStateDto
 import com.ojousama.ittgtb.network.FriendsListResponse
 import com.ojousama.ittgtb.network.LivePresenceWebSocket
 import com.ojousama.ittgtb.network.OjousamaApiClient
+import com.ojousama.ittgtb.network.SendNudgeRequest
 import com.ojousama.ittgtb.network.TelemetryUploader
 import com.ojousama.ittgtb.network.UpdateSettingsRequest
 import com.ojousama.ittgtb.network.UserProfileDto
@@ -361,6 +362,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 refreshFriendsDashboard()
             } catch (e: Exception) {
                 _statusBanner.value = e.message ?: "Failed to remove friend"
+            }
+        }
+    }
+
+    fun sendNudge(receiverId: String, username: String, appContext: String?) {
+        viewModelScope.launch {
+            try {
+                apiClient.sendNudge(
+                    SendNudgeRequest(
+                        receiverId = receiverId,
+                        appContext = appContext,
+                    )
+                )
+                _statusBanner.value = "🌙 Nudged @$username to go to sleep!"
+            } catch (e: Exception) {
+                _statusBanner.value = e.message ?: "Could not nudge @$username"
             }
         }
     }

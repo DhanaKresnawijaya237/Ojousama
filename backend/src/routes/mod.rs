@@ -1,5 +1,7 @@
 pub mod auth_users;
 pub mod friends;
+pub mod jobs;
+pub mod nudges;
 pub mod telemetry;
 pub mod ws;
 
@@ -27,6 +29,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/telemetry/state", post(telemetry::ingest_state))
         .route("/v1/telemetry/heartbeat", post(telemetry::ingest_heartbeat))
         .route("/v1/telemetry/sessions", post(telemetry::ingest_sessions))
+        // Social Nudges
+        .route("/v1/nudges", post(nudges::send_nudge))
+        // Internal QStash Worker Endpoints
+        .route("/internal/jobs/fcm", post(jobs::handle_fcm_job))
         // Foreground WebSocket
         .route("/v1/ws", get(ws::ws_handler))
         .with_state(state)

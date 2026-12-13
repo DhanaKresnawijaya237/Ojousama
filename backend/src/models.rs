@@ -188,6 +188,20 @@ pub struct TelemetrySessionsBatchResponse {
     pub received_sessions: usize,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct SendNudgeRequest {
+    pub receiver_id: Uuid,
+    pub app_context: Option<String>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SendNudgeResponse {
+    pub nudge_id: i64,
+    pub queued: bool,
+    pub cooldown_sec: i64,
+}
+
 /// Real-time server -> client WebSocket protocol (spec §7.2)
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]

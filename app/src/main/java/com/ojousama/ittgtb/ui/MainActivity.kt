@@ -194,6 +194,7 @@ private fun OjousamaRoot(
                     onAcceptRequest = { id -> viewModel.acceptFriendRequest(id) },
                     onDeclineRequest = { id -> viewModel.declineFriendRequest(id) },
                     onRemoveFriend = { id -> viewModel.removeFriend(id) },
+                    onNudgeFriend = { uid, uname, app -> viewModel.sendNudge(uid, uname, app) },
                 )
 
                 1 -> MonitorScreen(

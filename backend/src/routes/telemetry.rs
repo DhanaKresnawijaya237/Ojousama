@@ -1,17 +1,31 @@
 use crate::auth::AuthUser;
 use crate::error::AppError;
+use crate::fcm::FcmMessageTarget;
 use crate::models::{
     TelemetryHeartbeatRequest, TelemetryHeartbeatResponse, TelemetrySessionsBatchRequest,
-    TelemetrySessionsBatchResponse, TelemetryStateRequest, TelemetryStateResponse, WsServerEvent,
+    TelemetrySessionsBatchResponse, TelemetryStateRequest, TelemetryStateResponse, UserRow,
+    WsServerEvent,
 };
 use crate::presence::TTL_ACTIVE_SEC;
+use crate::qstash::{FcmDispatchJob, FcmRecipientJob};
 use crate::routes::friends::get_accepted_friend_ids;
+use crate::routes::jobs::dispatch_or_enqueue_fcm;
 use crate::schedule::{is_in_bedtime, night_date_for, split_for_storage, BedtimeSchedule};
 use crate::state::AppState;
 use axum::extract::State;
 use axum::Json;
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, NaiveTime, Timelike, Utc};
+use std::collections::HashMap;
 use uuid::Uuid;
+
+#[derive(sqlx::FromRow)]
+struct FriendAlertTargetRow {
+    id: Uuid,
+    fcm_token: Option<String>,
+    timezone: String,
+    bedtime_start: NaiveTime,
+    bedtime_end: NaiveTime,
+}
 
 pub async fn ingest_state(
     State(state): State<AppState>,
@@ -81,6 +95,14 @@ pub async fn ingest_state(
             };
             state.event_bus.publish_to_users(&friend_ids, event);
         }
+
+        // Evaluate automatic bedtime breach alert (grace threshold + 30-min cooldown, spec §2.3 & §7.3)
+        if in_bedtime && payload.is_screen_on && payload.tracking_health == "ok" {
+            let app_label = payload.app_label.as_deref().unwrap_or("their phone");
+            let elapsed_sec = (clamped_elapsed / 1000) as i64;
+            let _ = maybe_dispatch_breach_alert(&state, &user, &sched, now, app_label, elapsed_sec)
+                .await;
+        }
     }
 
     Ok(Json(TelemetryStateResponse {
@@ -106,6 +128,9 @@ pub async fn ingest_heartbeat(
     if is_in_bedtime(now, &sched) && payload.tracking_health == "permission_revoked" {
         let nd = night_date_for(now, &sched).format("%Y-%m-%d").to_string();
         state.presence.mark_night_unverified(user.id, &nd).await?;
+    } else if is_in_bedtime(now, &sched) && payload.is_screen_on && payload.tracking_health == "ok" {
+        // Also evaluate breach alert on 15-minute active heartbeat in case user stayed in a single app past grace
+        let _ = maybe_dispatch_breach_alert(&state, &user, &sched, now, "their phone", 60).await;
     }
 
     if payload.tracking_health == "permission_revoked" || payload.tracking_health == "degraded" {
@@ -188,4 +213,119 @@ pub async fn ingest_sessions(
         inserted_rows,
         received_sessions: payload.sessions.len(),
     }))
+}
+
+/// Evaluates whether a bedtime breach alert should be broadcast to friends:
+/// - Skips immediately if 30-minute `alert_cd:{user_id}` cooldown is active in Redis.
+/// - Checks cumulative bedtime usage for `night_date` (recorded sessions + current live `elapsed_sec`)
+///   against `max(grace_minutes * 60, 60)` (spec §2.3).
+/// - Acquires `alert_cd:{user_id}` atomically via `SET ... EX 1800 NX`.
+/// - Sets awake-aware FCM priority (`HIGH` if friend is outside their own bedtime, `NORMAL` otherwise)
+///   and `collapse_key: "breach_{user_id}"` (spec §7.3), with 0–30s jitter on `:00`/`:30` boundaries (spec §8.3).
+async fn maybe_dispatch_breach_alert(
+    state: &AppState,
+    user: &UserRow,
+    sched: &BedtimeSchedule,
+    now: DateTime<Utc>,
+    app_label: &str,
+    live_elapsed_sec: i64,
+) -> Result<bool, AppError> {
+    if state.presence.is_breach_on_cooldown(user.id).await? {
+        return Ok(false);
+    }
+
+    let night_date = night_date_for(now, sched);
+    let recorded_sec: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(duration_sec), 0)::BIGINT
+         FROM usage_sessions
+         WHERE user_id = $1 AND night_date = $2 AND during_bedtime = TRUE",
+    )
+    .bind(user.id)
+    .bind(night_date)
+    .fetch_one(&state.db)
+    .await?;
+
+    let threshold_sec = i64::from(user.grace_minutes.max(0) * 60).max(60);
+    if recorded_sec + live_elapsed_sec < threshold_sec {
+        return Ok(false);
+    }
+
+    // Atomically acquire 30-minute cooldown so concurrent requests cannot double-broadcast
+    if !state.presence.try_acquire_breach_cooldown(user.id).await? {
+        return Ok(false);
+    }
+
+    let friends = sqlx::query_as::<_, FriendAlertTargetRow>(
+        "SELECT u.id, u.fcm_token, u.timezone, u.bedtime_start, u.bedtime_end
+         FROM friendships f
+         JOIN users u ON u.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END
+         WHERE (f.requester_id = $1 OR f.addressee_id = $1)
+           AND f.status = 'accepted'
+           AND u.fcm_token IS NOT NULL
+           AND u.fcm_token <> ''",
+    )
+    .bind(user.id)
+    .fetch_all(&state.db)
+    .await?;
+
+    if friends.is_empty() {
+        return Ok(false);
+    }
+
+    let local_time_str = now
+        .with_timezone(&sched.tz)
+        .format("%-I:%M %p")
+        .to_string();
+    let title = format!("🌙 @{} is up past bedtime", user.username);
+    let body = format!("@{} is on {} at {}", user.username, app_label, local_time_str);
+    let collapse_key = format!("breach_{}", user.id);
+
+    let targets: Vec<FcmRecipientJob> = friends
+        .into_iter()
+        .filter_map(|f| {
+            let token = f.fcm_token?;
+            let friend_sched = BedtimeSchedule::parse(f.bedtime_start, f.bedtime_end, &f.timezone);
+            // Awake-aware priority: HIGH if friend is outside their own bedtime window (spec §7.3)
+            let friend_is_awake = !is_in_bedtime(now, &friend_sched);
+
+            let mut data = HashMap::new();
+            data.insert("type".into(), "bedtime_breach".into());
+            data.insert("breacher_user_id".into(), user.id.to_string());
+            data.insert("breacher_username".into(), user.username.clone());
+            data.insert("app_label".into(), app_label.to_string());
+            data.insert("night_date".into(), night_date.format("%Y-%m-%d").to_string());
+            data.insert("local_time".into(), local_time_str.clone());
+
+            Some(FcmRecipientJob {
+                receiver_user_id: f.id,
+                message: FcmMessageTarget {
+                    fcm_token: token,
+                    high_priority: friend_is_awake,
+                    collapse_key: Some(collapse_key.clone()),
+                    channel_id: "bedtime_breach_channel".into(),
+                    title: title.clone(),
+                    body: body.clone(),
+                    data,
+                },
+            })
+        })
+        .collect();
+
+    if targets.is_empty() {
+        return Ok(false);
+    }
+
+    // Boundary smoothing jitter (0–30s) near :00 and :30 clock boundaries (spec §8.3)
+    let delay_sec = if now.minute() % 30 == 0 {
+        Some((user.id.as_bytes()[0] as u32) % 31)
+    } else {
+        None
+    };
+
+    let job = FcmDispatchJob {
+        kind: "bedtime_breach".into(),
+        targets,
+    };
+    dispatch_or_enqueue_fcm(state, job, delay_sec).await;
+    Ok(true)
 }

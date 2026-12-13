@@ -6,4 +6,6 @@
     <string name="alert_channel_desc">Alerts when tracking is interrupted by OEM restrictions or missing permissions.</string>
     <string name="nudge_channel_name">Bedtime Nudges</string>
     <string name="nudge_channel_desc">High-priority social nudges from friends past bedtime.</string>
+    <string name="breach_channel_name">Friend Bedtime Alerts</string>
+    <string name="breach_channel_desc">Automatic alerts when a trusted friend stays up past their bedtime.</string>
 </resources>

@@ -9,6 +9,8 @@ pub const TTL_ACTIVE_SEC: i64 = 1200; // 20 minutes while screen is on (spec §5
 pub const TTL_SLEEPING_SEC: i64 = 86_400; // 24 hours while screen is locked (Doze-aware)
 pub const TTL_LAST_SEEN_SEC: i64 = 172_800; // 48 hours
 pub const TTL_UNVERIFIED_SEC: i64 = 172_800; // 48 hours
+pub const TTL_BREACH_COOLDOWN_SEC: i64 = 1800; // 30 minutes (spec §6.1 & §8.3)
+pub const TTL_NUDGE_COOLDOWN_SEC: i64 = 180; // 3 minutes (spec §6.1 & §7.1)
 
 /// Atomic Redis Lua script for `POST /v1/telemetry/state` (spec §5.4 & §6.1):
 /// - Checks install-scoped monotonic `seq` to prevent out-of-order overwrites while allowing fresh installs.
@@ -176,6 +178,47 @@ impl PresenceStore {
             .query_async(&mut conn)
             .await?;
         Ok(())
+    }
+
+    pub async fn is_breach_on_cooldown(&self, user_id: Uuid) -> Result<bool, AppError> {
+        let key = format!("alert_cd:{user_id}");
+        let mut conn = self.conn.clone();
+        let exists: i32 = redis::cmd("EXISTS").arg(&key).query_async(&mut conn).await?;
+        Ok(exists == 1)
+    }
+
+    /// Atomically acquires the 30-minute per-user breach alert cooldown via `SET ... EX 1800 NX`.
+    pub async fn try_acquire_breach_cooldown(&self, user_id: Uuid) -> Result<bool, AppError> {
+        let key = format!("alert_cd:{user_id}");
+        let mut conn = self.conn.clone();
+        let res: Option<String> = redis::cmd("SET")
+            .arg(&key)
+            .arg("1")
+            .arg("EX")
+            .arg(TTL_BREACH_COOLDOWN_SEC)
+            .arg("NX")
+            .query_async(&mut conn)
+            .await?;
+        Ok(res.is_some())
+    }
+
+    /// Atomically acquires the 3-minute per-(sender, receiver) nudge cooldown via `SET ... EX 180 NX`.
+    pub async fn try_acquire_nudge_cooldown(
+        &self,
+        sender_id: Uuid,
+        receiver_id: Uuid,
+    ) -> Result<bool, AppError> {
+        let key = format!("nudge_cd:{sender_id}:{receiver_id}");
+        let mut conn = self.conn.clone();
+        let res: Option<String> = redis::cmd("SET")
+            .arg(&key)
+            .arg("1")
+            .arg("EX")
+            .arg(TTL_NUDGE_COOLDOWN_SEC)
+            .arg("NX")
+            .query_async(&mut conn)
+            .await?;
+        Ok(res.is_some())
     }
 
     /// Pipelined batch lookup of `live:{uid}` + `last_seen:{uid}` for all accepted friends.

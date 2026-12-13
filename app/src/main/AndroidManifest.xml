@@ -66,5 +66,23 @@
             </intent-filter>
         </receiver>
 
+        <!-- FCM Push Receiver for bedtime breach alerts & high-priority nudges -->
+        <service
+            android:name=".push.OjousamaMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- Notification-shade one-tap Nudge action receiver -->
+        <receiver
+            android:name=".push.NudgeActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.ojousama.ittgtb.action.NUDGE_FROM_SHADE" />
+            </intent-filter>
+        </receiver>
+
     </application>
 </manifest>

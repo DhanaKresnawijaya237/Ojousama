@@ -139,6 +139,20 @@ data class TelemetrySessionsBatchResponse(
 )
 
 @Serializable
+data class SendNudgeRequest(
+    @SerialName("receiver_id") val receiverId: String,
+    @SerialName("app_context") val appContext: String? = null,
+    val message: String? = null,
+)
+
+@Serializable
+data class SendNudgeResponse(
+    @SerialName("nudge_id") val nudgeId: Long,
+    val queued: Boolean,
+    @SerialName("cooldown_sec") val cooldownSec: Long,
+)
+
+@Serializable
 data class WsIncomingMessage(
     val type: String,
     @SerialName("server_now") val serverNow: String? = null,

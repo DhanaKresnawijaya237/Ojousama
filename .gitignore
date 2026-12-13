@@ -1,0 +1,33 @@
+# Android / Gradle
+*.iml
+.gradle/
+.idea/
+local.properties
+build/
+app/build/
+captures/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.keystore
+*.jks
+
+# Spec (local only)
+ojousama_spec.md
+
+# Secrets & Backend env
+.env
+.env.*
+!.env.example
+*firebase-adminsdk*.json
+service-account*.json
+
+# Node / Backend
+node_modules/
+dist/
+
+# OS
+.DS_Store
+Thumbs.db

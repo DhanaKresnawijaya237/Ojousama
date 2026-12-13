@@ -6,45 +6,59 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.ojousama.ittgtb.auth.AuthProviderKind
 import com.ojousama.ittgtb.tracking.PermissionChecker
+import com.ojousama.ittgtb.ui.components.FloatingBottomNavBar
+import com.ojousama.ittgtb.ui.components.FloatingToastHost
+import com.ojousama.ittgtb.ui.components.NightBackground
+import com.ojousama.ittgtb.ui.screens.AddFriendSheet
 import com.ojousama.ittgtb.ui.screens.AnalyticsScreen
 import com.ojousama.ittgtb.ui.screens.AuthScreen
+import com.ojousama.ittgtb.ui.screens.ConfirmActionSheet
 import com.ojousama.ittgtb.ui.screens.FriendsDashboardScreen
-import com.ojousama.ittgtb.ui.screens.MonitorScreen
-import com.ojousama.ittgtb.ui.screens.SettingsAndLogsScreen
-import com.ojousama.ittgtb.ui.screens.SetupChecklistScreen
-import com.ojousama.ittgtb.ui.theme.MidnightBg
-import com.ojousama.ittgtb.ui.theme.MidnightSurface
+import com.ojousama.ittgtb.ui.screens.LocalMonitorSheet
+import com.ojousama.ittgtb.ui.screens.NightDetailSheet
+import com.ojousama.ittgtb.ui.screens.PrivateAppsSheet
+import com.ojousama.ittgtb.ui.screens.ProfileSettingsScreen
+import com.ojousama.ittgtb.ui.screens.SetupSurvivalSheet
+import com.ojousama.ittgtb.ui.screens.UpgradeGuestSheet
+import com.ojousama.ittgtb.ui.screens.effectiveFriendHealth
 import com.ojousama.ittgtb.ui.theme.OjousamaTheme
+
+private sealed interface ActiveSheet {
+    data object AddFriend : ActiveSheet
+    data object Monitor : ActiveSheet
+    data object Setup : ActiveSheet
+    data object PrivateApps : ActiveSheet
+    data object ConfirmSignOut : ActiveSheet
+    data object UpgradeGuest : ActiveSheet
+    data class ConfirmRemoveFriend(val friendshipId: String, val username: String) : ActiveSheet
+}
 
 class MainActivity : ComponentActivity() {
 
@@ -52,6 +66,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         setContent {
             OjousamaTheme {
                 OjousamaRoot(
@@ -63,7 +81,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun OjousamaRoot(
     activityContext: Context,
@@ -73,6 +90,11 @@ private fun OjousamaRoot(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val isSignedIn by viewModel.isSignedIn.collectAsState()
+    val authProviderKind by viewModel.authProviderKind.collectAsState()
+    val authEmail by viewModel.authEmail.collectAsState()
+    val remotePhotoUrl by viewModel.remotePhotoUrl.collectAsState()
+    val localAvatarPath by viewModel.localAvatarPath.collectAsState()
+    val avatarVersion by viewModel.avatarVersion.collectAsState()
     val authLoading by viewModel.authLoading.collectAsState()
     val authError by viewModel.authError.collectAsState()
     val userProfile by viewModel.userProfile.collectAsState()
@@ -83,8 +105,11 @@ private fun OjousamaRoot(
     val wsState by viewModel.wsState.collectAsState()
     val clockOffsetMs by viewModel.clockOffsetMs.collectAsState()
     val isRefreshingFriends by viewModel.isRefreshingFriends.collectAsState()
+
     val analyticsDays by viewModel.analyticsDays.collectAsState()
+    val analyticsTarget by viewModel.analyticsTarget.collectAsState()
     val analyticsSummary by viewModel.analyticsSummary.collectAsState()
+    val analyticsBlockedReason by viewModel.analyticsBlockedReason.collectAsState()
     val selectedNightDetail by viewModel.selectedNightDetail.collectAsState()
     val isLoadingAnalytics by viewModel.isLoadingAnalytics.collectAsState()
 
@@ -97,9 +122,10 @@ private fun OjousamaRoot(
     val installedApps by viewModel.installedApps.collectAsState()
     val privatePackages by viewModel.privatePackages.collectAsState()
     val apiBaseUrl by viewModel.apiBaseUrl.collectAsState()
-    val statusBanner by viewModel.statusBanner.collectAsState()
+    val toast by viewModel.toast.collectAsState()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var activeSheet by remember { mutableStateOf<ActiveSheet?>(null) }
 
     // Foreground-only WebSocket lifecycle + permission refresh on resume (spec §7.2)
     DisposableEffect(lifecycleOwner) {
@@ -115,127 +141,169 @@ private fun OjousamaRoot(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val needsUsername = isSignedIn && userProfile?.usernameConfirmed == false
-    if (!isSignedIn || needsUsername) {
-        Surface(color = MidnightBg) {
-            AuthScreen(
-                isLoading = authLoading,
-                needsUsername = needsUsername,
-                errorMessage = authError,
-                onEmailSignIn = { email, pw -> viewModel.signInWithEmail(email, pw) },
-                onEmailSignUp = { email, pw -> viewModel.signUpWithEmail(email, pw) },
-                onGoogleSignIn = { viewModel.signInWithGoogle(activityContext) },
-                onConfirmUsername = { uname -> viewModel.confirmUsername(uname) },
-                onSignOut = { viewModel.signOut() },
-            )
-        }
-        return
-    }
-
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) {
         viewModel.refreshPermissions()
     }
 
-    Scaffold(
-        containerColor = MidnightBg,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "Ojousama",
-                        fontWeight = FontWeight.Bold,
-                    )
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MidnightBg,
-                ),
+    val avatarPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.saveLocalAvatar(uri)
+        }
+    }
+
+    val needsUsername = isSignedIn && userProfile?.usernameConfirmed == false
+
+    NightBackground {
+        if (!isSignedIn || needsUsername) {
+            AuthScreen(
+                isLoading = authLoading,
+                needsUsername = needsUsername,
+                errorMessage = authError,
+                onClearError = { viewModel.clearAuthError() },
+                onEmailSignIn = { email, pw -> viewModel.signInWithEmail(email, pw) },
+                onEmailSignUp = { email, pw -> viewModel.signUpWithEmail(email, pw) },
+                onGoogleSignIn = { viewModel.signInWithGoogle(activityContext) },
+                onGuestSignIn = { viewModel.signInAsGuest() },
+                onConfirmUsername = { uname -> viewModel.confirmUsername(uname) },
+                onSignOut = { viewModel.signOut() },
             )
-        },
-        bottomBar = {
-            NavigationBar(containerColor = MidnightSurface) {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Text("👥") },
-                    label = { Text("Friends") },
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = {
-                        selectedTab = 1
-                        viewModel.loadAnalytics()
+        } else {
+            val serverNowMs = System.currentTimeMillis() + clockOffsetMs
+            val hasBreachingFriend = liveFriends.any { f ->
+                effectiveFriendHealth(f, serverNowMs) == "ok" && f.isScreenOn && f.isInBedtime
+            }
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                when (selectedTab) {
+                    0 -> FriendsDashboardScreen(
+                        myProfile = userProfile,
+                        providerKind = authProviderKind,
+                        localAvatarPath = localAvatarPath,
+                        avatarVersion = avatarVersion,
+                        remotePhotoUrl = remotePhotoUrl,
+                        liveFriends = liveFriends,
+                        friendsList = friendsList,
+                        wsState = wsState,
+                        clockOffsetMs = clockOffsetMs,
+                        isRefreshing = isRefreshingFriends,
+                        trackerState = trackerState,
+                        schedule = schedule,
+                        permissions = permissions,
+                        unsyncedCount = unsyncedCount,
+                        onRefresh = { viewModel.refreshFriendsDashboard() },
+                        onOpenAddFriend = { activeSheet = ActiveSheet.AddFriend },
+                        onOpenMonitorSheet = { activeSheet = ActiveSheet.Monitor },
+                        onOpenSetupSheet = { activeSheet = ActiveSheet.Setup },
+                        onAcceptRequest = { id, uname -> viewModel.acceptFriendRequest(id, uname) },
+                        onDeclineRequest = { id -> viewModel.declineFriendRequest(id) },
+                        onViewFriendStats = { uid, uname ->
+                            selectedTab = 1
+                            viewModel.selectAnalyticsTarget(AnalyticsFriendTarget(uid, uname))
+                        },
+                        onRequestRemoveFriend = { id, uname ->
+                            activeSheet = ActiveSheet.ConfirmRemoveFriend(id, uname)
+                        },
+                        onNudgeFriend = { uid, uname, app, customMsg ->
+                            viewModel.sendNudge(uid, uname, app, customMsg)
+                        },
+                    )
+
+                    1 -> AnalyticsScreen(
+                        summary = analyticsSummary,
+                        selectedDays = analyticsDays,
+                        friends = liveFriends,
+                        selectedTarget = analyticsTarget,
+                        blockedReason = analyticsBlockedReason,
+                        isLoading = isLoadingAnalytics,
+                        onSelectTarget = { target -> viewModel.selectAnalyticsTarget(target) },
+                        onSelectDays = { days -> viewModel.loadAnalytics(days) },
+                        onRefresh = { viewModel.loadAnalytics(showSuccessToast = true) },
+                        onSelectNight = { nightDate -> viewModel.loadNightDetail(nightDate) },
+                    )
+
+                    2 -> ProfileSettingsScreen(
+                        userProfile = userProfile,
+                        providerKind = authProviderKind,
+                        authEmail = authEmail,
+                        localAvatarPath = localAvatarPath,
+                        avatarVersion = avatarVersion,
+                        remotePhotoUrl = remotePhotoUrl,
+                        apiBaseUrl = apiBaseUrl,
+                        schedule = schedule,
+                        permissions = permissions,
+                        trackerState = trackerState,
+                        privatePackagesCount = privatePackages.size,
+                        recentLogs = recentLogs,
+                        onPickAvatarPhoto = {
+                            avatarPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onClearAvatarPhoto = { viewModel.clearLocalAvatar() },
+                        onOpenUpgradeGuest = {
+                            viewModel.clearAuthError()
+                            activeSheet = ActiveSheet.UpgradeGuest
+                        },
+                        onRequestSignOut = { activeSheet = ActiveSheet.ConfirmSignOut },
+                        onSaveSchedule = { sh, sm, eh, em, g ->
+                            viewModel.updateSchedule(sh, sm, eh, em, g)
+                        },
+                        onOpenSetupSheet = { activeSheet = ActiveSheet.Setup },
+                        onOpenPrivateAppsSheet = { activeSheet = ActiveSheet.PrivateApps },
+                        onOpenMonitorSheet = { activeSheet = ActiveSheet.Monitor },
+                        onToggleShareStats = { enabled -> viewModel.setShareStatsWithFriends(enabled) },
+                        onSaveApiUrl = { url -> viewModel.updateApiBaseUrl(url) },
+                        onCopyDiagnostics = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(
+                                ClipData.newPlainText("Ojousama Diagnostics", viewModel.buildDiagnosticsText())
+                            )
+                            viewModel.showToast("Diagnostics copied to clipboard.", ToastTone.SUCCESS)
+                        },
+                        onClearLogs = { viewModel.clearLogs() },
+                    )
+                }
+
+                // Floating 3-Tab Glass Bottom Navigation Bar
+                FloatingBottomNavBar(
+                    selectedTab = selectedTab,
+                    hasBreachingFriend = hasBreachingFriend,
+                    setupIncomplete = !permissions.allCoreGranted,
+                    onSelectTab = { idx ->
+                        selectedTab = idx
+                        if (idx == 1) viewModel.loadAnalytics()
                     },
-                    icon = { Text("📊") },
-                    label = { Text("Stats") },
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Text("🌙") },
-                    label = { Text("Monitor") },
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
-                    icon = { Text(if (permissions.allCoreGranted) "✓" else "!") },
-                    label = { Text("Setup") },
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 4,
-                    onClick = { selectedTab = 4 },
-                    icon = { Text("⚙") },
-                    label = { Text("Settings") },
+                    modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
-        },
-    ) { innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding)) {
-            when (selectedTab) {
-                0 -> FriendsDashboardScreen(
-                    myProfile = userProfile,
-                    liveFriends = liveFriends,
-                    friendsList = friendsList,
+
+            // Bottom Sheets
+            when (val sheet = activeSheet) {
+                ActiveSheet.AddFriend -> AddFriendSheet(
                     searchResults = searchResults,
-                    wsState = wsState,
-                    clockOffsetMs = clockOffsetMs,
-                    isRefreshing = isRefreshingFriends,
-                    statusBanner = statusBanner,
-                    onRefresh = { viewModel.refreshFriendsDashboard() },
+                    friendsList = friendsList,
                     onSearchUsers = { q -> viewModel.searchUsers(q) },
                     onSendFriendRequest = { uname -> viewModel.sendFriendRequest(uname) },
-                    onAcceptRequest = { id -> viewModel.acceptFriendRequest(id) },
-                    onDeclineRequest = { id -> viewModel.declineFriendRequest(id) },
-                    onRemoveFriend = { id -> viewModel.removeFriend(id) },
-                    onNudgeFriend = { uid, uname, app -> viewModel.sendNudge(uid, uname, app) },
+                    onCancelOutgoing = { id -> viewModel.declineFriendRequest(id) },
+                    onDismiss = { activeSheet = null },
                 )
 
-                1 -> AnalyticsScreen(
-                    summary = analyticsSummary,
-                    selectedDays = analyticsDays,
-                    nightDetail = selectedNightDetail,
-                    isLoading = isLoadingAnalytics,
-                    onSelectDays = { days -> viewModel.loadAnalytics(days) },
-                    onRefresh = { viewModel.loadAnalytics() },
-                    onSelectNight = { nightDate -> viewModel.loadNightDetail(nightDate) },
-                    onCloseNightDetail = { viewModel.clearNightDetail() },
-                )
-
-                2 -> MonitorScreen(
+                ActiveSheet.Monitor -> LocalMonitorSheet(
                     trackerState = trackerState,
-                    permissions = permissions,
                     schedule = schedule,
                     recentSessions = recentSessions,
                     unsyncedCount = unsyncedCount,
-                    statusBanner = statusBanner,
                     onStartService = { viewModel.startMonitoring() },
                     onStopService = { viewModel.stopMonitoring() },
                     onRunBackfill = { viewModel.runManualBackfill() },
-                    onOpenSetupTab = { selectedTab = 3 },
+                    onDismiss = { activeSheet = null },
                 )
 
-                3 -> SetupChecklistScreen(
+                ActiveSheet.Setup -> SetupSurvivalSheet(
                     permissions = permissions,
                     oemProfile = viewModel.oemProfile,
                     onRequestUsageAccess = {
@@ -259,35 +327,81 @@ private fun OjousamaRoot(
                             context.startActivity(PermissionChecker.appDetailsSettingsIntent(context))
                         }
                     },
-                    onOpenOemSettings = {
-                        PermissionChecker.launchBestOemSettings(context)
-                    },
-                    onRefreshStatus = { viewModel.refreshPermissions() },
+                    onOpenOemSettings = { PermissionChecker.launchBestOemSettings(context) },
+                    onRefreshStatus = { viewModel.refreshPermissions(showFeedback = true) },
+                    onDismiss = { activeSheet = null },
                 )
 
-                4 -> SettingsAndLogsScreen(
-                    userProfile = userProfile,
-                    apiBaseUrl = apiBaseUrl,
-                    schedule = schedule,
+                ActiveSheet.PrivateApps -> PrivateAppsSheet(
                     installedApps = installedApps,
                     privatePackages = privatePackages,
-                    recentLogs = recentLogs,
-                    onSaveSchedule = { sh, sm, eh, em, g ->
-                        viewModel.updateSchedule(sh, sm, eh, em, g)
+                    onTogglePrivateApp = { pkg, label -> viewModel.togglePrivateApp(pkg, label) },
+                    onSetPrivateAppsBatch = { pkgs, masked -> viewModel.setPrivateAppsBatch(pkgs, masked) },
+                    onDismiss = { activeSheet = null },
+                )
+
+                is ActiveSheet.ConfirmRemoveFriend -> ConfirmActionSheet(
+                    title = "Remove @${sheet.username}?",
+                    body = "You'll no longer see each other's live bedtime status or be able to send nudges.",
+                    confirmLabel = "Remove",
+                    onConfirm = {
+                        viewModel.removeFriend(sheet.friendshipId, sheet.username)
+                        activeSheet = null
                     },
-                    onSaveApiUrl = { url -> viewModel.updateApiBaseUrl(url) },
-                    onSignOut = { viewModel.signOut() },
-                    onTogglePrivateApp = { pkg -> viewModel.togglePrivateApp(pkg) },
-                    onCopyDiagnostics = {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(
-                            ClipData.newPlainText("Ojousama Diagnostics", viewModel.buildDiagnosticsText())
-                        )
-                        Toast.makeText(context, "Diagnostics copied to clipboard", Toast.LENGTH_SHORT).show()
+                    onDismiss = { activeSheet = null },
+                )
+
+                ActiveSheet.ConfirmSignOut -> ConfirmActionSheet(
+                    title = "Sign out of Ojousama?",
+                    body = if (authProviderKind == AuthProviderKind.GUEST) {
+                        "You are currently signed in as a Cloud Guest. Signing out without linking Email or Google will lose access to this guest profile."
+                    } else {
+                        "Overnight live sync will pause until you sign back in."
                     },
-                    onClearLogs = { viewModel.clearLogs() },
+                    confirmLabel = "Sign Out",
+                    onConfirm = {
+                        activeSheet = null
+                        viewModel.signOut()
+                    },
+                    onDismiss = { activeSheet = null },
+                )
+
+                ActiveSheet.UpgradeGuest -> UpgradeGuestSheet(
+                    isLoading = authLoading,
+                    errorMessage = authError,
+                    onClearError = { viewModel.clearAuthError() },
+                    onUpgradeWithEmail = { email, pw ->
+                        viewModel.upgradeGuestWithEmail(email, pw) {
+                            activeSheet = null
+                        }
+                    },
+                    onUpgradeWithGoogle = {
+                        viewModel.upgradeGuestWithGoogle(activityContext) {
+                            activeSheet = null
+                        }
+                    },
+                    onDismiss = { activeSheet = null },
+                )
+
+                null -> {}
+            }
+
+            // Single-Night Timeline Bottom Sheet (driven by selectedNightDetail)
+            selectedNightDetail?.let { detail ->
+                NightDetailSheet(
+                    detail = detail,
+                    bedtimeStartLabel = analyticsSummary?.bedtimeStart ?: userProfile?.bedtimeStart ?: schedule.bedtimeStart.toString(),
+                    bedtimeEndLabel = analyticsSummary?.bedtimeEnd ?: userProfile?.bedtimeEnd ?: schedule.bedtimeEnd.toString(),
+                    onDismiss = { viewModel.clearNightDetail() },
                 )
             }
         }
+
+        // Global Floating Auto-Dismiss Toast Overlay
+        FloatingToastHost(
+            toast = toast,
+            onDismiss = { id -> viewModel.dismissToast(id) },
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
     }
 }

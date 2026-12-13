@@ -1,0 +1,2 @@
+ALTER TABLE users
+    ADD COLUMN IF NOT EXISTS share_stats_with_friends BOOLEAN NOT NULL DEFAULT TRUE;

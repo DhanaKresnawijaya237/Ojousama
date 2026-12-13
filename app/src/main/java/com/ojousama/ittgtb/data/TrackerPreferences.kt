@@ -70,6 +70,16 @@ class TrackerPreferences(context: Context) {
             ?.takeIf { it.isNotBlank() } ?: BuildConfig.API_BASE_URL
         set(value) = prefs.edit().putString(KEY_API_BASE_URL, value.trim()).apply()
 
+    var localAvatarPath: String?
+        get() = prefs.getString(KEY_LOCAL_AVATAR_PATH, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            if (value.isNullOrBlank()) {
+                prefs.edit().remove(KEY_LOCAL_AVATAR_PATH).apply()
+            } else {
+                prefs.edit().putString(KEY_LOCAL_AVATAR_PATH, value).apply()
+            }
+        }
+
     fun getSchedule(): BedtimeSchedule = BedtimeSchedule(
         bedtimeStart = LocalTime.of(bedtimeStartHour, bedtimeStartMinute),
         bedtimeEnd = LocalTime.of(bedtimeEndHour, bedtimeEndMinute),
@@ -100,5 +110,6 @@ class TrackerPreferences(context: Context) {
         private const val KEY_LAST_BACKFILLED_NIGHT = "last_backfilled_night_date"
         private const val KEY_LAST_HEARTBEAT_MS = "last_heartbeat_epoch_ms"
         private const val KEY_API_BASE_URL = "api_base_url"
+        private const val KEY_LOCAL_AVATAR_PATH = "local_avatar_path"
     }
 }

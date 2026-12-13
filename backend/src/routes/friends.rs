@@ -31,6 +31,7 @@ struct AcceptedFriendDetailRow {
     timezone: String,
     bedtime_start: NaiveTime,
     bedtime_end: NaiveTime,
+    share_stats_with_friends: bool,
 }
 
 pub async fn get_accepted_friend_ids(db: &PgPool, user_id: Uuid) -> Result<Vec<Uuid>, AppError> {
@@ -266,7 +267,8 @@ pub async fn get_friends_live(
     let now = Utc::now();
 
     let friends = sqlx::query_as::<_, AcceptedFriendDetailRow>(
-        "SELECT u.id, u.username, u.current_streak, u.timezone, u.bedtime_start, u.bedtime_end
+        "SELECT u.id, u.username, u.current_streak, u.timezone, u.bedtime_start, u.bedtime_end,
+                u.share_stats_with_friends
          FROM friendships f
          JOIN users u ON u.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END
          WHERE (f.requester_id = $1 OR f.addressee_id = $1)
@@ -302,6 +304,7 @@ pub async fn get_friends_live(
                 stale_after: p.stale_after,
                 last_seen_at,
                 tracking_health: p.tracking_health.clone(),
+                share_stats_with_friends: f.share_stats_with_friends,
             });
         } else {
             items.push(FriendLiveStateDto {
@@ -319,6 +322,7 @@ pub async fn get_friends_live(
                 stale_after: None,
                 last_seen_at,
                 tracking_health: "offline".to_string(),
+                share_stats_with_friends: f.share_stats_with_friends,
             });
         }
     }

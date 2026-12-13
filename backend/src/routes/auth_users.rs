@@ -61,7 +61,8 @@ pub async fn create_or_sync_session(
 
     let existing = sqlx::query_as::<_, UserRow>(
         "SELECT id, firebase_uid, username, username_confirmed, fcm_token, timezone,
-                bedtime_start, bedtime_end, grace_minutes, current_streak, longest_streak, created_at
+                bedtime_start, bedtime_end, grace_minutes, current_streak, longest_streak,
+                share_stats_with_friends, created_at
          FROM users WHERE firebase_uid = $1",
     )
     .bind(&auth.firebase_uid)
@@ -79,7 +80,8 @@ pub async fn create_or_sync_session(
              SET username = $1, username_confirmed = $2, fcm_token = $3, timezone = $4
              WHERE id = $5
              RETURNING id, firebase_uid, username, username_confirmed, fcm_token, timezone,
-                       bedtime_start, bedtime_end, grace_minutes, current_streak, longest_streak, created_at",
+                       bedtime_start, bedtime_end, grace_minutes, current_streak, longest_streak,
+                       share_stats_with_friends, created_at",
         )
         .bind(&new_username)
         .bind(new_confirmed)
@@ -103,7 +105,8 @@ pub async fn create_or_sync_session(
             "INSERT INTO users (firebase_uid, username, username_confirmed, fcm_token, timezone)
              VALUES ($1, $2, $3, $4, $5)
              RETURNING id, firebase_uid, username, username_confirmed, fcm_token, timezone,
-                       bedtime_start, bedtime_end, grace_minutes, current_streak, longest_streak, created_at",
+                       bedtime_start, bedtime_end, grace_minutes, current_streak, longest_streak,
+                       share_stats_with_friends, created_at",
         )
         .bind(&auth.firebase_uid)
         .bind(&initial_username)
@@ -158,14 +161,19 @@ pub async fn update_settings(
     };
 
     let new_fcm = payload.fcm_token.or(user.fcm_token);
+    let new_share_stats = payload
+        .share_stats_with_friends
+        .unwrap_or(user.share_stats_with_friends);
 
     let updated = sqlx::query_as::<_, UserRow>(
         "UPDATE users
          SET username = $1, username_confirmed = $2, timezone = $3,
-             bedtime_start = $4, bedtime_end = $5, grace_minutes = $6, fcm_token = $7
-         WHERE id = $8
+             bedtime_start = $4, bedtime_end = $5, grace_minutes = $6, fcm_token = $7,
+             share_stats_with_friends = $8
+         WHERE id = $9
          RETURNING id, firebase_uid, username, username_confirmed, fcm_token, timezone,
-                   bedtime_start, bedtime_end, grace_minutes, current_streak, longest_streak, created_at",
+                   bedtime_start, bedtime_end, grace_minutes, current_streak, longest_streak,
+                   share_stats_with_friends, created_at",
     )
     .bind(&new_username)
     .bind(new_confirmed)
@@ -174,6 +182,7 @@ pub async fn update_settings(
     .bind(new_end)
     .bind(new_grace)
     .bind(&new_fcm)
+    .bind(new_share_stats)
     .bind(user.id)
     .fetch_one(&state.db)
     .await

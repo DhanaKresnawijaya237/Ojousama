@@ -3,7 +3,7 @@ use crate::error::AppError;
 use crate::finalizer::finalize_night_for_user;
 use crate::models::{
     AnalyticsSummaryResponse, CulpritAppDto, HeatmapDayDto, NightDetailResponse, NightNudgeDto,
-    NightSessionDto, NightlySummaryDto,
+    NightSessionDto, NightlySummaryDto, UserRow,
 };
 use crate::schedule::{latest_completed_night_date, BedtimeSchedule};
 use crate::state::AppState;
@@ -11,6 +11,7 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::Deserialize;
+use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
 pub struct SummaryQuery {
@@ -57,23 +58,116 @@ struct NudgeDetailRow {
     created_at: DateTime<Utc>,
 }
 
+/// Verifies mutual accepted friendship and that the friend has `share_stats_with_friends = TRUE`.
+async fn load_authorized_friend(
+    state: &AppState,
+    viewer_id: Uuid,
+    friend_user_id: Uuid,
+) -> Result<UserRow, AppError> {
+    let is_friend: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM friendships
+         WHERE LEAST(requester_id, addressee_id) = LEAST($1, $2)
+           AND GREATEST(requester_id, addressee_id) = GREATEST($1, $2)
+           AND status = 'accepted'",
+    )
+    .bind(viewer_id)
+    .bind(friend_user_id)
+    .fetch_optional(&state.db)
+    .await?;
+
+    if is_friend.is_none() {
+        return Err(AppError::Forbidden(
+            "stats are only visible to mutually accepted friends".into(),
+        ));
+    }
+
+    let target = sqlx::query_as::<_, UserRow>(
+        "SELECT id, firebase_uid, username, username_confirmed, fcm_token, timezone,
+                bedtime_start, bedtime_end, grace_minutes, current_streak, longest_streak,
+                share_stats_with_friends, created_at
+         FROM users WHERE id = $1",
+    )
+    .bind(friend_user_id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("friend not found".into()))?;
+
+    if !target.share_stats_with_friends {
+        return Err(AppError::Forbidden(
+            format!("@{} has turned off stats sharing.", target.username),
+        ));
+    }
+
+    Ok(target)
+}
+
 /// `GET /v1/analytics/summary?days=30` (spec §7.1 & §8.1):
-/// Triggers lazy finalization for last completed night if not yet summarized,
-/// then returns streak counters, 90-day heatmap, `days`-day trend series, and top culprit apps.
 pub async fn get_analytics_summary(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
     Query(query): Query<SummaryQuery>,
 ) -> Result<Json<AnalyticsSummaryResponse>, AppError> {
     let days = query.days.unwrap_or(30).clamp(7, 90);
+    let resp = build_analytics_summary(&state, &user, days, true).await?;
+    Ok(Json(resp))
+}
+
+/// `GET /v1/friends/{user_id}/analytics/summary?days=30`:
+pub async fn get_friend_analytics_summary(
+    State(state): State<AppState>,
+    AuthUser(me): AuthUser,
+    Path(friend_user_id): Path<Uuid>,
+    Query(query): Query<SummaryQuery>,
+) -> Result<Json<AnalyticsSummaryResponse>, AppError> {
+    let days = query.days.unwrap_or(30).clamp(7, 90);
+    if friend_user_id == me.id {
+        let resp = build_analytics_summary(&state, &me, days, true).await?;
+        return Ok(Json(resp));
+    }
+    let friend = load_authorized_friend(&state, me.id, friend_user_id).await?;
+    let resp = build_analytics_summary(&state, &friend, days, false).await?;
+    Ok(Json(resp))
+}
+
+/// `GET /v1/analytics/night/{night_date}` (spec §7.1):
+pub async fn get_night_detail(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path(night_date_str): Path<String>,
+) -> Result<Json<NightDetailResponse>, AppError> {
+    let resp = build_night_detail(&state, &user, &night_date_str, true).await?;
+    Ok(Json(resp))
+}
+
+/// `GET /v1/friends/{user_id}/analytics/night/{night_date}`:
+pub async fn get_friend_night_detail(
+    State(state): State<AppState>,
+    AuthUser(me): AuthUser,
+    Path((friend_user_id, night_date_str)): Path<(Uuid, String)>,
+) -> Result<Json<NightDetailResponse>, AppError> {
+    if friend_user_id == me.id {
+        let resp = build_night_detail(&state, &me, &night_date_str, true).await?;
+        return Ok(Json(resp));
+    }
+    let friend = load_authorized_friend(&state, me.id, friend_user_id).await?;
+    let resp = build_night_detail(&state, &friend, &night_date_str, false).await?;
+    Ok(Json(resp))
+}
+
+async fn build_analytics_summary(
+    state: &AppState,
+    user: &UserRow,
+    days: i64,
+    caller_is_self: bool,
+) -> Result<AnalyticsSummaryResponse, AppError> {
     let now = Utc::now();
     let sched = BedtimeSchedule::parse(user.bedtime_start, user.bedtime_end, &user.timezone);
     let latest_completed = latest_completed_night_date(now, &sched);
 
-    // Lazy finalization on read (spec §8.1)
-    let finalized = finalize_night_for_user(&state, &user, latest_completed, false, true).await?;
+    // Lazy finalization on read (pass caller_is_self so friends don't prematurely mark user unverified)
+    let finalized =
+        finalize_night_for_user(state, user, latest_completed, false, caller_is_self).await?;
 
-    // Refresh cached streaks if lazy finalization just updated them
     let (current_streak, longest_streak) = if finalized {
         sqlx::query_as::<_, (i32, i32)>(
             "SELECT current_streak, longest_streak FROM users WHERE id = $1",
@@ -152,32 +246,30 @@ pub async fn get_analytics_summary(
         })
         .collect();
 
-    Ok(Json(AnalyticsSummaryResponse {
+    Ok(AnalyticsSummaryResponse {
         current_streak,
         longest_streak,
         bedtime_start: user.bedtime_start.format("%H:%M").to_string(),
         bedtime_end: user.bedtime_end.format("%H:%M").to_string(),
         grace_minutes: user.grace_minutes,
-        timezone: user.timezone,
+        timezone: user.timezone.clone(),
         days,
         heatmap,
         nights,
         top_culprit_apps,
-    }))
+    })
 }
 
-/// `GET /v1/analytics/night/{night_date}` (spec §7.1):
-/// Returns detailed single-night timeline, top apps, and nudges received on `night_date`.
-pub async fn get_night_detail(
-    State(state): State<AppState>,
-    AuthUser(user): AuthUser,
-    Path(night_date_str): Path<String>,
-) -> Result<Json<NightDetailResponse>, AppError> {
+async fn build_night_detail(
+    state: &AppState,
+    user: &UserRow,
+    night_date_str: &str,
+    caller_is_self: bool,
+) -> Result<NightDetailResponse, AppError> {
     let night_date = NaiveDate::parse_from_str(night_date_str.trim(), "%Y-%m-%d")
         .map_err(|_| AppError::BadRequest("invalid night_date, expected YYYY-MM-DD".into()))?;
 
-    // Lazily finalize if already completed
-    let _ = finalize_night_for_user(&state, &user, night_date, false, true).await;
+    let _ = finalize_night_for_user(state, user, night_date, false, caller_is_self).await;
 
     let summary = sqlx::query_as::<_, SummaryRow>(
         "SELECT night_date, bedtime_target_start, bedtime_target_end,
@@ -267,11 +359,11 @@ pub async fn get_night_detail(
     })
     .collect();
 
-    Ok(Json(NightDetailResponse {
+    Ok(NightDetailResponse {
         night_date: night_date.format("%Y-%m-%d").to_string(),
         summary,
         sessions,
         nudges,
         top_apps,
-    }))
+    })
 }

@@ -14,6 +14,7 @@ data class UserProfileDto(
     @SerialName("grace_minutes") val graceMinutes: Int,
     @SerialName("current_streak") val currentStreak: Int,
     @SerialName("longest_streak") val longestStreak: Int,
+    @SerialName("share_stats_with_friends") val shareStatsWithFriends: Boolean = true,
 )
 
 @Serializable
@@ -37,6 +38,7 @@ data class UpdateSettingsRequest(
     @SerialName("bedtime_end") val bedtimeEnd: String? = null,
     @SerialName("grace_minutes") val graceMinutes: Int? = null,
     @SerialName("fcm_token") val fcmToken: String? = null,
+    @SerialName("share_stats_with_friends") val shareStatsWithFriends: Boolean? = null,
 )
 
 @Serializable
@@ -84,6 +86,7 @@ data class FriendLiveStateDto(
     @SerialName("stale_after") val staleAfter: String? = null,
     @SerialName("last_seen_at") val lastSeenAt: String? = null,
     @SerialName("tracking_health") val trackingHealth: String = "offline",
+    @SerialName("share_stats_with_friends") val shareStatsWithFriends: Boolean = true,
 )
 
 @Serializable

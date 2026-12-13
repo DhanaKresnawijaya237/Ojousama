@@ -2,14 +2,20 @@ package com.ojousama.ittgtb.ui
 
 import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.ojousama.ittgtb.auth.AuthManager
+import com.ojousama.ittgtb.auth.AuthProviderKind
 import com.ojousama.ittgtb.data.TrackerLogEntity
 import com.ojousama.ittgtb.data.TrackerPreferences
 import com.ojousama.ittgtb.data.TrackingDatabase
 import com.ojousama.ittgtb.data.UsageSessionEntity
 import com.ojousama.ittgtb.network.AnalyticsSummaryResponse
+import com.ojousama.ittgtb.network.ApiException
 import com.ojousama.ittgtb.network.AuthSessionRequest
 import com.ojousama.ittgtb.network.FriendLiveStateDto
 import com.ojousama.ittgtb.network.FriendsListResponse
@@ -40,9 +46,31 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.atomic.AtomicLong
+
+enum class ToastTone {
+    DEFAULT,
+    SUCCESS,
+    WARN,
+    ERROR,
+}
+
+data class ToastMessage(
+    val id: Long,
+    val text: String,
+    val tone: ToastTone = ToastTone.DEFAULT,
+)
+
+data class AnalyticsFriendTarget(
+    val userId: String,
+    val username: String,
+)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -55,12 +83,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val apiClient = OjousamaApiClient(prefs, authManager)
     private val uploader = TelemetryUploader(appContext)
     private val liveWs = LivePresenceWebSocket(apiClient, prefs, authManager, viewModelScope)
+    private val toastSeq = AtomicLong(0L)
 
     // Phase 1 tracker state
     val trackerState: StateFlow<LiveTrackerState> = BedtimeTrackerService.state
 
     val recentSessions: StateFlow<List<UsageSessionEntity>> = db.usageSessionDao()
-        .observeRecentSessions(limit = 40)
+        .observeRecentSessions(limit = 120)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val unsyncedCount: StateFlow<Int> = db.usageSessionDao()
@@ -88,14 +117,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _apiBaseUrl = MutableStateFlow(prefs.apiBaseUrl)
     val apiBaseUrl: StateFlow<String> = _apiBaseUrl.asStateFlow()
 
-    private val _statusBanner = MutableStateFlow<String?>(null)
-    val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+    private val _toast = MutableStateFlow<ToastMessage?>(null)
+    val toast: StateFlow<ToastMessage?> = _toast.asStateFlow()
 
     val installationId: String = prefs.installationId
 
-    // Phase 2 Auth, Friends & Live WebSocket state
+    // Auth, Guest, Avatar & Live WebSocket state
     private val _isSignedIn = MutableStateFlow(authManager.isSignedIn)
     val isSignedIn: StateFlow<Boolean> = _isSignedIn.asStateFlow()
+
+    private val _authProviderKind = MutableStateFlow(authManager.providerKind)
+    val authProviderKind: StateFlow<AuthProviderKind> = _authProviderKind.asStateFlow()
+
+    private val _authEmail = MutableStateFlow(authManager.email)
+    val authEmail: StateFlow<String?> = _authEmail.asStateFlow()
+
+    private val _remotePhotoUrl = MutableStateFlow(authManager.photoUrl)
+    val remotePhotoUrl: StateFlow<String?> = _remotePhotoUrl.asStateFlow()
+
+    private val _localAvatarPath = MutableStateFlow(prefs.localAvatarPath)
+    val localAvatarPath: StateFlow<String?> = _localAvatarPath.asStateFlow()
+
+    private val _avatarVersion = MutableStateFlow(0L)
+    val avatarVersion: StateFlow<Long> = _avatarVersion.asStateFlow()
 
     private val _authLoading = MutableStateFlow(false)
     val authLoading: StateFlow<Boolean> = _authLoading.asStateFlow()
@@ -123,12 +167,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _clockOffsetMs = MutableStateFlow(0L)
     val clockOffsetMs: StateFlow<Long> = _clockOffsetMs.asStateFlow()
 
-    // Phase 4 Analytics & Streaks state
-    private val _analyticsDays = MutableStateFlow(30)
+    // Analytics & Streaks state (null target = viewing own stats)
+    private val _analyticsDays = MutableStateFlow(7)
     val analyticsDays: StateFlow<Int> = _analyticsDays.asStateFlow()
+
+    private val _analyticsTarget = MutableStateFlow<AnalyticsFriendTarget?>(null)
+    val analyticsTarget: StateFlow<AnalyticsFriendTarget?> = _analyticsTarget.asStateFlow()
 
     private val _analyticsSummary = MutableStateFlow<AnalyticsSummaryResponse?>(null)
     val analyticsSummary: StateFlow<AnalyticsSummaryResponse?> = _analyticsSummary.asStateFlow()
+
+    private val _analyticsBlockedReason = MutableStateFlow<String?>(null)
+    val analyticsBlockedReason: StateFlow<String?> = _analyticsBlockedReason.asStateFlow()
 
     private val _selectedNightDetail = MutableStateFlow<NightDetailResponse?>(null)
     val selectedNightDetail: StateFlow<NightDetailResponse?> = _selectedNightDetail.asStateFlow()
@@ -146,6 +196,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun showToast(text: String, tone: ToastTone = ToastTone.DEFAULT) {
+        _toast.value = ToastMessage(
+            id = toastSeq.incrementAndGet(),
+            text = text,
+            tone = tone,
+        )
+    }
+
+    fun dismissToast(id: Long) {
+        if (_toast.value?.id == id) {
+            _toast.value = null
+        }
+    }
+
+    fun clearAuthError() {
+        _authError.value = null
+    }
+
+    private fun refreshAuthIdentityState() {
+        _isSignedIn.value = authManager.isSignedIn
+        _authProviderKind.value = authManager.providerKind
+        _authEmail.value = authManager.email
+        _remotePhotoUrl.value = authManager.photoUrl
+    }
+
     private fun observeWebSocketStreams() {
         viewModelScope.launch {
             liveWs.clockOffsetMs.collect { offset ->
@@ -159,7 +234,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             liveWs.reconnected.collect {
-                refreshFriendsDashboard()
+                refreshFriendsDashboard(silent = true)
             }
         }
     }
@@ -169,7 +244,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshPermissions()
         if (_isSignedIn.value && _userProfile.value?.usernameConfirmed == true) {
             liveWs.connect()
-            refreshFriendsDashboard()
+            refreshFriendsDashboard(silent = true)
+        } else if (_isSignedIn.value && _userProfile.value == null && !_authLoading.value) {
+            syncBackendSession()
         }
     }
 
@@ -184,8 +261,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _authError.value = null
             try {
                 authManager.signInWithEmail(email, password)
-                _isSignedIn.value = true
+                refreshAuthIdentityState()
                 syncBackendSessionInternal(null)
+                showToast("Signed in as ${email.trim()}", ToastTone.SUCCESS)
             } catch (e: Exception) {
                 _authError.value = e.message ?: "Sign-in failed"
             } finally {
@@ -200,8 +278,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _authError.value = null
             try {
                 authManager.signUpWithEmail(email, password)
-                _isSignedIn.value = true
+                refreshAuthIdentityState()
                 syncBackendSessionInternal(null)
+                showToast("Account created! Pick your @handle.", ToastTone.SUCCESS)
             } catch (e: Exception) {
                 _authError.value = e.message ?: "Sign-up failed"
             } finally {
@@ -216,10 +295,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _authError.value = null
             try {
                 authManager.signInWithGoogle(activityContext)
-                _isSignedIn.value = true
+                refreshAuthIdentityState()
                 syncBackendSessionInternal(null)
+                showToast("Signed in with Google.", ToastTone.SUCCESS)
             } catch (e: Exception) {
                 _authError.value = e.message ?: "Google sign-in failed"
+            } finally {
+                _authLoading.value = false
+            }
+        }
+    }
+
+    /** Cloud Guest via Firebase Anonymous Auth — full cloud sync & friends, upgradeable later. */
+    fun signInAsGuest() {
+        viewModelScope.launch {
+            _authLoading.value = true
+            _authError.value = null
+            try {
+                authManager.signInAnonymously()
+                refreshAuthIdentityState()
+                syncBackendSessionInternal(null)
+                showToast("Signed in as Cloud Guest — pick your @handle!", ToastTone.SUCCESS)
+            } catch (e: Exception) {
+                _authError.value = e.message ?: "Guest sign-in failed"
+            } finally {
+                _authLoading.value = false
+            }
+        }
+    }
+
+    /** Links Email/Password to an active Cloud Guest account without losing UID, friends, or streak. */
+    fun upgradeGuestWithEmail(email: String, password: String, onSuccess: () -> Unit) {
+        viewModelScope.launch {
+            _authLoading.value = true
+            _authError.value = null
+            try {
+                authManager.linkGuestWithEmail(email, password)
+                refreshAuthIdentityState()
+                showToast("Guest account upgraded to ${email.trim()}!", ToastTone.SUCCESS)
+                onSuccess()
+            } catch (e: FirebaseAuthUserCollisionException) {
+                _authError.value = "That email already has an account. Sign out of guest to sign into it."
+            } catch (e: Exception) {
+                _authError.value = e.message ?: "Could not upgrade guest account"
+            } finally {
+                _authLoading.value = false
+            }
+        }
+    }
+
+    /** Links Google to an active Cloud Guest account without losing UID, friends, or streak. */
+    fun upgradeGuestWithGoogle(activityContext: Context, onSuccess: () -> Unit) {
+        viewModelScope.launch {
+            _authLoading.value = true
+            _authError.value = null
+            try {
+                authManager.linkGuestWithGoogle(activityContext)
+                refreshAuthIdentityState()
+                showToast("Guest account linked with Google!", ToastTone.SUCCESS)
+                onSuccess()
+            } catch (e: FirebaseAuthUserCollisionException) {
+                _authError.value = "That Google account is already registered. Sign out of guest to sign into it."
+            } catch (e: Exception) {
+                _authError.value = e.message ?: "Could not link Google account"
             } finally {
                 _authLoading.value = false
             }
@@ -231,7 +369,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _authLoading.value = true
             _authError.value = null
             try {
-                syncBackendSessionInternal(username.trim().lowercase())
+                val clean = username.trim().lowercase()
+                syncBackendSessionInternal(clean)
+                showToast("Welcome to Ojousama, @$clean!", ToastTone.SUCCESS)
             } catch (e: Exception) {
                 _authError.value = e.message ?: "Could not set username"
             } finally {
@@ -243,12 +383,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun signOut() {
         liveWs.disconnect()
         authManager.signOut()
-        _isSignedIn.value = false
+        refreshAuthIdentityState()
         _userProfile.value = null
         _liveFriends.value = emptyList()
         _friendsList.value = FriendsListResponse()
         _searchResults.value = emptyList()
+        _analyticsTarget.value = null
+        _analyticsSummary.value = null
+        _analyticsBlockedReason.value = null
+        _selectedNightDetail.value = null
         _authError.value = null
+        showToast("Signed out.")
+    }
+
+    fun saveLocalAvatar(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val decoded = appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream)
+                } ?: throw IllegalStateException("Could not read selected image")
+
+                val maxDim = 256
+                val scale = minOf(maxDim.toFloat() / decoded.width, maxDim.toFloat() / decoded.height, 1f)
+                val targetW = (decoded.width * scale).toInt().coerceAtLeast(1)
+                val targetH = (decoded.height * scale).toInt().coerceAtLeast(1)
+                val scaled = if (scale < 1f) {
+                    Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also { decoded.recycle() }
+                } else {
+                    decoded
+                }
+
+                val outFile = File(appContext.filesDir, "profile_avatar.jpg")
+                FileOutputStream(outFile).use { fos ->
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+                }
+                scaled.recycle()
+
+                prefs.localAvatarPath = outFile.absolutePath
+                withContext(Dispatchers.Main) {
+                    _localAvatarPath.value = outFile.absolutePath
+                    _avatarVersion.value = System.currentTimeMillis()
+                    showToast("Profile photo updated.", ToastTone.SUCCESS)
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    showToast("Could not save photo: ${e.message}", ToastTone.ERROR)
+                }
+            }
+        }
+    }
+
+    fun clearLocalAvatar() {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.localAvatarPath?.let { runCatching { File(it).delete() } }
+            prefs.localAvatarPath = null
+            withContext(Dispatchers.Main) {
+                _localAvatarPath.value = null
+                _avatarVersion.value = System.currentTimeMillis()
+                showToast("Custom profile photo removed.")
+            }
+        }
     }
 
     fun syncBackendSession() {
@@ -282,8 +476,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (resp.user.usernameConfirmed) {
             liveWs.connect()
-            refreshFriendsDashboard()
-            // Flush any buffered Room sessions now that we're authenticated
+            refreshFriendsDashboard(silent = true)
             viewModelScope.launch(Dispatchers.IO) { uploader.flushPendingSessions() }
         }
     }
@@ -301,19 +494,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _schedule.value = prefs.getSchedule()
     }
 
-    fun refreshFriendsDashboard() {
+    fun refreshFriendsDashboard(silent: Boolean = false) {
         if (!_isSignedIn.value) return
         viewModelScope.launch {
             _isRefreshingFriends.value = true
             try {
+                if (_userProfile.value == null) {
+                    syncBackendSessionInternal(null)
+                }
                 val liveResp = apiClient.getFriendsLive()
                 parseIsoMs(liveResp.serverNow)?.let { serverMs ->
                     _clockOffsetMs.value = serverMs - System.currentTimeMillis()
                 }
                 _liveFriends.value = liveResp.friends
                 _friendsList.value = apiClient.listFriends()
+                if (!silent) showToast("Live presence synced.", ToastTone.SUCCESS)
             } catch (e: Exception) {
-                _statusBanner.value = "Refresh failed: ${e.message}"
+                if (!silent) showToast("Refresh failed: ${e.message}", ToastTone.ERROR)
             } finally {
                 _isRefreshingFriends.value = false
             }
@@ -338,22 +535,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 apiClient.sendFriendRequest(username)
-                _statusBanner.value = "Friend request sent to @$username"
-                refreshFriendsDashboard()
+                showToast("Friend request sent to @$username", ToastTone.SUCCESS)
+                refreshFriendsDashboard(silent = true)
             } catch (e: Exception) {
-                _statusBanner.value = e.message ?: "Failed to send request"
+                showToast(e.message ?: "Failed to send request", ToastTone.WARN)
             }
         }
     }
 
-    fun acceptFriendRequest(friendshipId: String) {
+    fun acceptFriendRequest(friendshipId: String, username: String? = null) {
         viewModelScope.launch {
             try {
                 apiClient.acceptFriendRequest(friendshipId)
-                _statusBanner.value = "Friend request accepted!"
-                refreshFriendsDashboard()
+                val msg = if (username != null) "You and @$username are now friends!" else "Friend request accepted!"
+                showToast(msg, ToastTone.SUCCESS)
+                refreshFriendsDashboard(silent = true)
             } catch (e: Exception) {
-                _statusBanner.value = e.message ?: "Failed to accept request"
+                showToast(e.message ?: "Failed to accept request", ToastTone.ERROR)
             }
         }
     }
@@ -362,56 +560,92 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 apiClient.declineFriendRequest(friendshipId)
-                refreshFriendsDashboard()
+                showToast("Request removed.")
+                refreshFriendsDashboard(silent = true)
             } catch (e: Exception) {
-                _statusBanner.value = e.message ?: "Failed to decline request"
+                showToast(e.message ?: "Failed to update request", ToastTone.ERROR)
             }
         }
     }
 
-    fun removeFriend(friendshipId: String) {
+    fun removeFriend(friendshipId: String, username: String? = null) {
         viewModelScope.launch {
             try {
                 apiClient.removeFriend(friendshipId)
-                _statusBanner.value = "Friend removed."
-                refreshFriendsDashboard()
+                showToast(if (username != null) "Removed @$username." else "Friend removed.")
+                refreshFriendsDashboard(silent = true)
             } catch (e: Exception) {
-                _statusBanner.value = e.message ?: "Failed to remove friend"
+                showToast(e.message ?: "Failed to remove friend", ToastTone.ERROR)
             }
         }
     }
 
-    fun sendNudge(receiverId: String, username: String, appContext: String?) {
+    fun sendNudge(
+        receiverId: String,
+        username: String,
+        appContext: String?,
+        customMessage: String? = null,
+    ) {
+        val cleanMsg = customMessage?.trim()?.takeIf { it.isNotEmpty() }?.take(80)
         viewModelScope.launch {
             try {
                 apiClient.sendNudge(
                     SendNudgeRequest(
                         receiverId = receiverId,
                         appContext = appContext,
+                        message = cleanMsg,
                     )
                 )
-                _statusBanner.value = "🌙 Nudged @$username to go to sleep!"
+                val feedback = if (cleanMsg != null) {
+                    "🌙 Sent \"$cleanMsg\" to @$username"
+                } else {
+                    "🌙 Nudged @$username to go to sleep!"
+                }
+                showToast(feedback, ToastTone.SUCCESS)
             } catch (e: Exception) {
-                _statusBanner.value = e.message ?: "Could not nudge @$username"
+                showToast(e.message ?: "Could not nudge @$username", ToastTone.WARN)
             }
         }
     }
 
-    fun loadAnalytics(days: Int = _analyticsDays.value) {
+    fun selectAnalyticsTarget(target: AnalyticsFriendTarget?) {
+        _analyticsTarget.value = target
+        _analyticsSummary.value = null
+        _analyticsBlockedReason.value = null
+        _selectedNightDetail.value = null
+        loadAnalytics(days = _analyticsDays.value, showSuccessToast = false)
+    }
+
+    fun loadAnalytics(days: Int = _analyticsDays.value, showSuccessToast: Boolean = false) {
         if (!_isSignedIn.value) return
         _analyticsDays.value = days
+        val target = _analyticsTarget.value
         viewModelScope.launch {
             _isLoadingAnalytics.value = true
+            _analyticsBlockedReason.value = null
             try {
-                val summary = apiClient.getAnalyticsSummary(days)
+                val summary = if (target == null) {
+                    apiClient.getAnalyticsSummary(days)
+                } else {
+                    apiClient.getFriendAnalyticsSummary(target.userId, days)
+                }
                 _analyticsSummary.value = summary
-                // Keep cached profile streaks fresh
-                _userProfile.value = _userProfile.value?.copy(
-                    currentStreak = summary.currentStreak,
-                    longestStreak = summary.longestStreak,
-                )
+                if (target == null) {
+                    _userProfile.value = _userProfile.value?.copy(
+                        currentStreak = summary.currentStreak,
+                        longestStreak = summary.longestStreak,
+                    )
+                }
+                if (showSuccessToast) showToast("Analytics refreshed.", ToastTone.SUCCESS)
+            } catch (e: ApiException) {
+                if (e.code == 403 && target != null) {
+                    _analyticsSummary.value = null
+                    _analyticsBlockedReason.value = e.message ?: "@${target.username} has turned off stats sharing."
+                } else {
+                    showToast("Analytics load failed: ${e.message}", ToastTone.ERROR)
+                }
             } catch (e: Exception) {
-                _statusBanner.value = "Analytics load failed: ${e.message}"
+                showToast("Analytics load failed: ${e.message}", ToastTone.ERROR)
             } finally {
                 _isLoadingAnalytics.value = false
             }
@@ -420,14 +654,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadNightDetail(nightDate: String) {
         if (!_isSignedIn.value) return
+        val target = _analyticsTarget.value
         viewModelScope.launch {
             _isLoadingAnalytics.value = true
             try {
-                _selectedNightDetail.value = apiClient.getNightDetail(nightDate)
+                _selectedNightDetail.value = if (target == null) {
+                    apiClient.getNightDetail(nightDate)
+                } else {
+                    apiClient.getFriendNightDetail(target.userId, nightDate)
+                }
             } catch (e: Exception) {
-                _statusBanner.value = "Could not load night $nightDate: ${e.message}"
+                showToast("Could not load night $nightDate: ${e.message}", ToastTone.ERROR)
             } finally {
                 _isLoadingAnalytics.value = false
+            }
+        }
+    }
+
+    fun setShareStatsWithFriends(enabled: Boolean) {
+        val current = _userProfile.value
+        if (current != null) {
+            _userProfile.value = current.copy(shareStatsWithFriends = enabled)
+        }
+        if (!_isSignedIn.value) return
+        viewModelScope.launch {
+            try {
+                val updated = apiClient.updateSettings(
+                    UpdateSettingsRequest(shareStatsWithFriends = enabled)
+                )
+                _userProfile.value = updated
+                showToast(
+                    if (enabled) "Friends can now view your sleep stats."
+                    else "Sleep stats sharing turned off.",
+                    ToastTone.SUCCESS,
+                )
+            } catch (e: Exception) {
+                if (current != null) {
+                    _userProfile.value = current
+                }
+                showToast("Could not update privacy setting: ${e.message}", ToastTone.ERROR)
             }
         }
     }
@@ -441,8 +706,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val current = _liveFriends.value
         val idx = current.indexOfFirst { it.userId == uid }
         if (idx == -1) {
-            // New friend accepted on another device — refresh full snapshot
-            refreshFriendsDashboard()
+            refreshFriendsDashboard(silent = true)
             return
         }
         val old = current[idx]
@@ -473,12 +737,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Phase 1 Tracking & Settings Controls ---
 
-    fun refreshPermissions() {
+    fun refreshPermissions(showFeedback: Boolean = false) {
         val snap = PermissionChecker.snapshot(appContext)
         _permissions.value = snap
         if (prefs.monitoringEnabled && snap.hasUsageAccess && !BedtimeTrackerService.isRunning) {
             BedtimeTrackerService.startSafely(appContext, "ActivityResume")
             TrackerHealthWorker.schedule(appContext)
+        }
+        if (showFeedback) {
+            if (snap.allCoreGranted) {
+                showToast("All 3 core permissions verified ✓", ToastTone.SUCCESS)
+            } else {
+                showToast("Some permissions still need attention.", ToastTone.WARN)
+            }
         }
     }
 
@@ -486,27 +757,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         prefs.monitoringEnabled = true
         TrackerHealthWorker.schedule(appContext)
         val started = BedtimeTrackerService.startSafely(appContext, "UserTap")
-        _statusBanner.value = if (started) {
-            "Foreground tracking service started."
+        if (started) {
+            showToast("Tracker service resumed.", ToastTone.SUCCESS)
         } else {
-            "Could not start service — check notification & battery permissions."
+            showToast("Could not start service — check notification & battery permissions.", ToastTone.WARN)
         }
     }
 
     fun stopMonitoring() {
         prefs.monitoringEnabled = false
         BedtimeTrackerService.stop(appContext)
-        _statusBanner.value = "Monitoring paused locally."
+        showToast("Tracker service paused.")
     }
 
     fun runManualBackfill() {
         viewModelScope.launch(Dispatchers.IO) {
             val result = backfillRunner.runForCompletedNight(force = true)
             val uploaded = if (result.sessionsRecorded > 0) uploader.flushPendingSessions() else 0
-            _statusBanner.value = if (result.skippedReason != null) {
-                "Backfill skipped: ${result.skippedReason}"
-            } else {
-                "Backfill for ${result.nightDate}: ${result.sessionsRecorded} intervals (${result.bedtimeUsageSec}s bedtime, synced $uploaded)."
+            withContext(Dispatchers.Main) {
+                if (result.skippedReason != null) {
+                    showToast("Backfill skipped: ${result.skippedReason}", ToastTone.WARN)
+                } else {
+                    showToast(
+                        "Backfill (${result.nightDate}): ${result.sessionsRecorded} intervals, synced $uploaded.",
+                        ToastTone.SUCCESS,
+                    )
+                }
             }
         }
     }
@@ -537,13 +813,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     )
                     _userProfile.value = updated
-                    _statusBanner.value = "Bedtime schedule saved & synced."
+                    showToast("Bedtime schedule saved & synced.", ToastTone.SUCCESS)
                 } catch (e: Exception) {
-                    _statusBanner.value = "Saved locally; server sync failed: ${e.message}"
+                    showToast("Saved locally; sync failed: ${e.message}", ToastTone.WARN)
                 }
             }
         } else {
-            _statusBanner.value = "Bedtime schedule saved locally."
+            showToast("Bedtime schedule saved locally.", ToastTone.SUCCESS)
         }
     }
 
@@ -552,23 +828,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (clean.startsWith("http://") || clean.startsWith("https://")) {
             prefs.apiBaseUrl = clean
             _apiBaseUrl.value = clean
-            _statusBanner.value = "API endpoint updated to $clean"
+            showToast("Backend API URL updated.", ToastTone.SUCCESS)
             if (_isSignedIn.value) {
                 liveWs.disconnect()
                 syncBackendSession()
             }
         } else {
-            _statusBanner.value = "URL must start with https:// or http://"
+            showToast("URL must start with https:// or http://", ToastTone.WARN)
         }
     }
 
-    fun togglePrivateApp(packageName: String) {
-        _privatePackages.value = prefs.togglePrivatePackage(packageName)
+    fun togglePrivateApp(packageName: String, appLabel: String? = null) {
+        val updated = prefs.togglePrivatePackage(packageName)
+        _privatePackages.value = updated
+        val isNowPrivate = packageName in updated
+        val name = appLabel ?: packageName
+        showToast(
+            if (isNowPrivate) "$name masked as \"Private App\"." else "$name set to Visible.",
+            ToastTone.DEFAULT,
+        )
+    }
+
+    fun setPrivateAppsBatch(packageNames: Collection<String>, masked: Boolean) {
+        if (packageNames.isEmpty()) return
+        val updated = prefs.privatePackages.toMutableSet()
+        if (masked) {
+            updated.addAll(packageNames)
+        } else {
+            updated.removeAll(packageNames.toSet())
+        }
+        prefs.privatePackages = updated
+        _privatePackages.value = updated
+        showToast(
+            if (masked) "Masked ${packageNames.size} apps as \"Private App\"."
+            else "Set ${packageNames.size} apps to Visible.",
+            ToastTone.SUCCESS,
+        )
     }
 
     fun clearLogs() {
         viewModelScope.launch(Dispatchers.IO) {
             db.trackerLogDao().clearAll()
+            withContext(Dispatchers.Main) {
+                showToast("Diagnostics log cleared.")
+            }
         }
     }
 
@@ -580,7 +883,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             appendLine("=== Ojousama Survival Diagnostics ===")
             appendLine("Device: ${oemProfile.manufacturerDisplay} (Risk: ${oemProfile.riskLevel})")
             appendLine("Install ID: $installationId | API: ${prefs.apiBaseUrl}")
-            appendLine("User: ${_userProfile.value?.username ?: "(signed out)"} | WS: ${wsState.value}")
+            appendLine("User: ${_userProfile.value?.username ?: "(signed out)"} (${authProviderKind.value}) | WS: ${wsState.value}")
             appendLine("Service running: ${trackerState.value.isServiceRunning}, Health: ${trackerState.value.trackingHealth}")
             appendLine("UsageAccess=${snap.hasUsageAccess}, BatteryExempt=${snap.isIgnoringBatteryOptimizations}, Notif=${snap.hasNotificationsPermission}")
             appendLine("Schedule: ${s.bedtimeStart} -> ${s.bedtimeEnd} (grace ${s.graceMinutes}m, tz=${s.zoneId})")

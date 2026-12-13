@@ -16,6 +16,7 @@ pub struct UserRow {
     pub grace_minutes: i32,
     pub current_streak: i32,
     pub longest_streak: i32,
+    pub share_stats_with_friends: bool,
     pub created_at: DateTime<Utc>,
 }
 
@@ -30,6 +31,7 @@ pub struct UserProfileDto {
     pub grace_minutes: i32,
     pub current_streak: i32,
     pub longest_streak: i32,
+    pub share_stats_with_friends: bool,
 }
 
 impl From<&UserRow> for UserProfileDto {
@@ -44,6 +46,7 @@ impl From<&UserRow> for UserProfileDto {
             grace_minutes: u.grace_minutes,
             current_streak: u.current_streak,
             longest_streak: u.longest_streak,
+            share_stats_with_friends: u.share_stats_with_friends,
         }
     }
 }
@@ -69,6 +72,7 @@ pub struct UpdateSettingsRequest {
     pub bedtime_end: Option<String>,   // HH:MM or HH:MM:SS
     pub grace_minutes: Option<i32>,
     pub fcm_token: Option<String>,
+    pub share_stats_with_friends: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -116,6 +120,7 @@ pub struct FriendLiveStateDto {
     pub stale_after: Option<DateTime<Utc>>,
     pub last_seen_at: Option<DateTime<Utc>>,
     pub tracking_health: String, // "ok" | "permission_revoked" | "degraded" | "offline"
+    pub share_stats_with_friends: bool,
 }
 
 #[derive(Debug, Serialize)]

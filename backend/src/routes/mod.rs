@@ -35,6 +35,14 @@ pub fn build_router(state: AppState) -> Router {
         // Streaks & Historical Analytics
         .route("/v1/analytics/summary", get(analytics::get_analytics_summary))
         .route("/v1/analytics/night/{night_date}", get(analytics::get_night_detail))
+        .route(
+            "/v1/friends/{user_id}/analytics/summary",
+            get(analytics::get_friend_analytics_summary),
+        )
+        .route(
+            "/v1/friends/{user_id}/analytics/night/{night_date}",
+            get(analytics::get_friend_night_detail),
+        )
         // Internal QStash Worker & Cron Endpoints
         .route("/internal/jobs/fcm", post(jobs::handle_fcm_job))
         .route("/internal/cron/finalize-nights", post(jobs::handle_finalize_nights_cron))

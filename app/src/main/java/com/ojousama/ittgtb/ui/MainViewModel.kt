@@ -473,11 +473,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _clockOffsetMs.value = serverMs - System.currentTimeMillis()
         }
         applyRemoteScheduleLocally(resp.user)
+        syncPrivatePackagesFromProfile(resp.user)
 
         if (resp.user.usernameConfirmed) {
             liveWs.connect()
             refreshFriendsDashboard(silent = true)
             viewModelScope.launch(Dispatchers.IO) { uploader.flushPendingSessions() }
+        }
+    }
+
+    private fun syncPrivatePackagesFromProfile(profile: UserProfileDto) {
+        val remote = profile.privatePackages.toSet()
+        val local = prefs.privatePackages
+        if (remote.isNotEmpty()) {
+            prefs.privatePackages = remote
+            _privatePackages.value = remote
+        } else if (local.isNotEmpty()) {
+            // Preserve previously masked local apps by syncing them up to the server
+            syncPrivatePackagesToServer(local)
+        }
+    }
+
+    private fun syncPrivatePackagesToServer(packages: Set<String>) {
+        if (!_isSignedIn.value) return
+        viewModelScope.launch {
+            try {
+                val updated = apiClient.updateSettings(
+                    UpdateSettingsRequest(privatePackages = packages.sorted())
+                )
+                _userProfile.value = updated
+                // Immediately refresh own Stats if loaded so masked/unmasked apps update live
+                if (_analyticsTarget.value == null && _analyticsSummary.value != null) {
+                    loadAnalytics(days = _analyticsDays.value, showSuccessToast = false)
+                }
+            } catch (_: Exception) {
+                // Local prefs already saved; will retry on next toggle or session sync
+            }
         }
     }
 
@@ -847,6 +878,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (isNowPrivate) "$name masked as \"Private App\"." else "$name set to Visible.",
             ToastTone.DEFAULT,
         )
+        syncPrivatePackagesToServer(updated)
     }
 
     fun setPrivateAppsBatch(packageNames: Collection<String>, masked: Boolean) {
@@ -864,6 +896,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             else "Set ${packageNames.size} apps to Visible.",
             ToastTone.SUCCESS,
         )
+        syncPrivatePackagesToServer(updated)
     }
 
     fun clearLogs() {

@@ -15,6 +15,7 @@ data class UserProfileDto(
     @SerialName("current_streak") val currentStreak: Int,
     @SerialName("longest_streak") val longestStreak: Int,
     @SerialName("share_stats_with_friends") val shareStatsWithFriends: Boolean = true,
+    @SerialName("private_packages") val privatePackages: List<String> = emptyList(),
 )
 
 @Serializable
@@ -39,6 +40,7 @@ data class UpdateSettingsRequest(
     @SerialName("grace_minutes") val graceMinutes: Int? = null,
     @SerialName("fcm_token") val fcmToken: String? = null,
     @SerialName("share_stats_with_friends") val shareStatsWithFriends: Boolean? = null,
+    @SerialName("private_packages") val privatePackages: List<String>? = null,
 )
 
 @Serializable

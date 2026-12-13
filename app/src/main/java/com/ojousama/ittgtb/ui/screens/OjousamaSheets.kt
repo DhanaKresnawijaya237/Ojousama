@@ -297,6 +297,7 @@ fun LocalMonitorSheet(
     trackerState: LiveTrackerState,
     schedule: BedtimeSchedule,
     recentSessions: List<UsageSessionEntity>,
+    privatePackages: Set<String>,
     unsyncedCount: Int,
     onStartService: () -> Unit,
     onStopService: () -> Unit,
@@ -354,8 +355,15 @@ fun LocalMonitorSheet(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    val isCurrentMasked = trackerState.currentAppRedacted ||
+                        (trackerState.currentAppPackage != null && trackerState.currentAppPackage in privatePackages)
                     val readout = if (trackerState.isServiceRunning) {
-                        val label = trackerState.currentAppLabel ?: if (trackerState.isScreenUnlocked) "Screen unlocked" else "Screen locked"
+                        val label = when {
+                            isCurrentMasked -> "Private App"
+                            trackerState.currentAppLabel != null -> trackerState.currentAppLabel
+                            trackerState.isScreenUnlocked -> "Screen unlocked"
+                            else -> "Screen locked"
+                        }
                         "$label · ${formatDuration(elapsedSec)}"
                     } else {
                         "Background tracker offline"
@@ -374,7 +382,9 @@ fun LocalMonitorSheet(
                     )
                 }
 
-                if (trackerState.currentAppRedacted) {
+                if (trackerState.currentAppRedacted ||
+                    (trackerState.currentAppPackage != null && trackerState.currentAppPackage in privatePackages)
+                ) {
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
@@ -454,8 +464,11 @@ fun LocalMonitorSheet(
                 )
             }
 
-            val mergedSessions = remember(recentSessions) {
-                coalesceUsageSessions(recentSessions)
+            val mergedSessions = remember(recentSessions, privatePackages) {
+                val masked = recentSessions.map { s ->
+                    if (s.appPackage in privatePackages) s.copy(appLabel = "Private App") else s
+                }
+                coalesceUsageSessions(masked)
             }
 
             if (mergedSessions.isEmpty()) {

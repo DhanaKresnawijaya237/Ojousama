@@ -132,6 +132,7 @@ fun FriendsDashboardScreen(
     trackerState: LiveTrackerState,
     schedule: BedtimeSchedule,
     permissions: PermissionSnapshot,
+    privatePackages: Set<String>,
     unsyncedCount: Int,
     onRefresh: () -> Unit,
     onOpenAddFriend: () -> Unit,
@@ -415,8 +416,14 @@ fun FriendsDashboardScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
+                                val selfAppDisplay = when {
+                                    trackerState.currentAppPackage != null && trackerState.currentAppPackage in privatePackages -> "Private App"
+                                    trackerState.currentAppLabel != null -> trackerState.currentAppLabel
+                                    trackerState.isScreenUnlocked -> "Active"
+                                    else -> "Locked"
+                                }
                                 val label = if (trackerState.isServiceRunning) {
-                                    "YOU · ${trackerState.currentAppLabel ?: if (trackerState.isScreenUnlocked) "Active" else "Locked"}"
+                                    "YOU · $selfAppDisplay"
                                 } else {
                                     "TRACKER PAUSED"
                                 }

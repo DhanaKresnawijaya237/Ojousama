@@ -3,9 +3,9 @@ use crate::error::AppError;
 use crate::fcm::FcmMessageTarget;
 use crate::finalizer::finalize_night_for_user;
 use crate::models::{
-    TelemetryHeartbeatRequest, TelemetryHeartbeatResponse, TelemetrySessionsBatchRequest,
-    TelemetrySessionsBatchResponse, TelemetryStateRequest, TelemetryStateResponse, UserRow,
-    WsServerEvent,
+    mask_app_label, TelemetryHeartbeatRequest, TelemetryHeartbeatResponse,
+    TelemetrySessionsBatchRequest, TelemetrySessionsBatchResponse, TelemetryStateRequest,
+    TelemetryStateResponse, UserRow, WsServerEvent,
 };
 use crate::presence::TTL_ACTIVE_SEC;
 use crate::qstash::{FcmDispatchJob, FcmRecipientJob};
@@ -71,6 +71,13 @@ pub async fn ingest_state(
             let _ = state.presence.mark_night_unverified(user.id, &nd).await;
         }
 
+        // Mask app_label for friends/alerts using user's reversible private_packages list
+        let public_app_label = mask_app_label(
+            payload.app_package.as_deref(),
+            payload.app_label.as_deref(),
+            &user.private_packages,
+        );
+
         // Fan out real-time update to accepted friends currently viewing the dashboard
         let friend_ids = get_accepted_friend_ids(&state.db, user.id).await?;
         if !friend_ids.is_empty() {
@@ -86,7 +93,7 @@ pub async fn ingest_state(
                 WsServerEvent::FriendStateUpdated {
                     user_id: user.id,
                     is_screen_on: payload.is_screen_on,
-                    app_label: payload.app_label.clone(),
+                    app_label: public_app_label.clone(),
                     state_started_at,
                     updated_at: now,
                     stale_after,
@@ -99,7 +106,7 @@ pub async fn ingest_state(
 
         // Evaluate automatic bedtime breach alert (grace threshold + 30-min cooldown, spec §2.3 & §7.3)
         if in_bedtime && payload.is_screen_on && payload.tracking_health == "ok" {
-            let app_label = payload.app_label.as_deref().unwrap_or("their phone");
+            let app_label = public_app_label.as_deref().unwrap_or("their phone");
             let elapsed_sec = (clamped_elapsed / 1000) as i64;
             let _ = maybe_dispatch_breach_alert(&state, &user, &sched, now, app_label, elapsed_sec)
                 .await;

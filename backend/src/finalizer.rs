@@ -283,7 +283,7 @@ pub async fn sweep_unfinalized_nights(state: &AppState) -> Result<usize, AppErro
     let users = sqlx::query_as::<_, UserRow>(
         "SELECT id, firebase_uid, username, username_confirmed, fcm_token, timezone,
                 bedtime_start, bedtime_end, grace_minutes, current_streak, longest_streak,
-                share_stats_with_friends, created_at
+                share_stats_with_friends, private_packages, created_at
          FROM users
          ORDER BY created_at ASC
          LIMIT 500",

@@ -1,8 +1,8 @@
 use crate::auth::AuthUser;
 use crate::error::AppError;
 use crate::models::{
-    FriendLiveStateDto, FriendRequestPayload, FriendsListResponse, FriendsLiveResponse,
-    FriendshipItemDto,
+    mask_app_label, FriendLiveStateDto, FriendRequestPayload, FriendsListResponse,
+    FriendsLiveResponse, FriendshipItemDto,
 };
 use crate::schedule::{is_in_bedtime, BedtimeSchedule};
 use crate::state::AppState;
@@ -32,6 +32,7 @@ struct AcceptedFriendDetailRow {
     bedtime_start: NaiveTime,
     bedtime_end: NaiveTime,
     share_stats_with_friends: bool,
+    private_packages: Vec<String>,
 }
 
 pub async fn get_accepted_friend_ids(db: &PgPool, user_id: Uuid) -> Result<Vec<Uuid>, AppError> {
@@ -268,7 +269,7 @@ pub async fn get_friends_live(
 
     let friends = sqlx::query_as::<_, AcceptedFriendDetailRow>(
         "SELECT u.id, u.username, u.current_streak, u.timezone, u.bedtime_start, u.bedtime_end,
-                u.share_stats_with_friends
+                u.share_stats_with_friends, u.private_packages
          FROM friendships f
          JOIN users u ON u.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END
          WHERE (f.requester_id = $1 OR f.addressee_id = $1)
@@ -289,6 +290,11 @@ pub async fn get_friends_live(
         let last_seen_at = last_seen_map.get(&f.id).copied();
 
         if let Some(p) = presence_map.get(&f.id) {
+            let masked_label = mask_app_label(
+                p.app_package.as_deref(),
+                p.app_label.as_deref(),
+                &f.private_packages,
+            );
             items.push(FriendLiveStateDto {
                 user_id: f.id,
                 username: f.username,
@@ -298,7 +304,7 @@ pub async fn get_friends_live(
                 timezone: f.timezone,
                 is_in_bedtime: in_bedtime,
                 is_screen_on: p.is_screen_on,
-                app_label: p.app_label.clone(),
+                app_label: masked_label,
                 state_started_at: p.state_started_at,
                 updated_at: p.updated_at,
                 stale_after: p.stale_after,

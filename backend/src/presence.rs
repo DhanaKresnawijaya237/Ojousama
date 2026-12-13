@@ -56,6 +56,7 @@ return 1
 #[derive(Debug, Clone)]
 pub struct StoredLivePresence {
     pub is_screen_on: bool,
+    pub app_package: Option<String>,
     pub app_label: Option<String>,
     pub state_started_at: Option<DateTime<Utc>>,
     pub updated_at: Option<DateTime<Utc>>,
@@ -278,6 +279,10 @@ impl PresenceStore {
                     continue;
                 }
                 let is_screen_on = hash.get("is_screen_on").map(|v| v == "1").unwrap_or(false);
+                let app_package = hash
+                    .get("app_package")
+                    .filter(|s| !s.is_empty())
+                    .cloned();
                 let app_label = hash
                     .get("app_label")
                     .filter(|s| !s.is_empty())
@@ -304,6 +309,7 @@ impl PresenceStore {
                     uid,
                     StoredLivePresence {
                         is_screen_on,
+                        app_package,
                         app_label,
                         state_started_at,
                         updated_at,

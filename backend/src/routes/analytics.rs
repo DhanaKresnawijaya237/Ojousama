@@ -2,8 +2,8 @@ use crate::auth::AuthUser;
 use crate::error::AppError;
 use crate::finalizer::finalize_night_for_user;
 use crate::models::{
-    AnalyticsSummaryResponse, CulpritAppDto, HeatmapDayDto, NightDetailResponse, NightNudgeDto,
-    NightSessionDto, NightlySummaryDto, UserRow,
+    mask_app_label, AnalyticsSummaryResponse, CulpritAppDto, HeatmapDayDto, NightDetailResponse,
+    NightNudgeDto, NightSessionDto, NightlySummaryDto, UserRow,
 };
 use crate::schedule::{latest_completed_night_date, BedtimeSchedule};
 use crate::state::AppState;
@@ -41,6 +41,7 @@ struct CulpritRow {
 #[derive(sqlx::FromRow)]
 struct SessionDetailRow {
     id: i64,
+    app_package: String,
     app_label: String,
     started_at: DateTime<Utc>,
     ended_at: DateTime<Utc>,
@@ -84,7 +85,7 @@ async fn load_authorized_friend(
     let target = sqlx::query_as::<_, UserRow>(
         "SELECT id, firebase_uid, username, username_confirmed, fcm_token, timezone,
                 bedtime_start, bedtime_end, grace_minutes, current_streak, longest_streak,
-                share_stats_with_friends, created_at
+                share_stats_with_friends, private_packages, created_at
          FROM users WHERE id = $1",
     )
     .bind(friend_user_id)
@@ -223,17 +224,18 @@ async fn build_analytics_summary(
         .collect();
 
     let culprits = sqlx::query_as::<_, CulpritRow>(
-        "SELECT app_label,
+        "SELECT CASE WHEN app_package = ANY($3) THEN 'Private App' ELSE app_label END AS app_label,
                 COALESCE(SUM(duration_sec), 0)::BIGINT AS total_duration_sec,
                 COUNT(*)::BIGINT AS session_count
          FROM usage_sessions
          WHERE user_id = $1 AND night_date >= $2 AND during_bedtime = TRUE
-         GROUP BY app_label
+         GROUP BY 1
          ORDER BY total_duration_sec DESC
          LIMIT 10",
     )
     .bind(user.id)
     .bind(range_since)
+    .bind(&user.private_packages)
     .fetch_all(&state.db)
     .await?;
 
@@ -295,7 +297,7 @@ async fn build_night_detail(
     });
 
     let sessions = sqlx::query_as::<_, SessionDetailRow>(
-        "SELECT id, app_label, started_at, ended_at, duration_sec, during_bedtime, source
+        "SELECT id, app_package, app_label, started_at, ended_at, duration_sec, during_bedtime, source
          FROM usage_sessions
          WHERE user_id = $1 AND night_date = $2
          ORDER BY started_at ASC",
@@ -305,14 +307,22 @@ async fn build_night_detail(
     .fetch_all(&state.db)
     .await?
     .into_iter()
-    .map(|s| NightSessionDto {
-        id: s.id,
-        app_label: s.app_label,
-        started_at: s.started_at,
-        ended_at: s.ended_at,
-        duration_sec: s.duration_sec,
-        during_bedtime: s.during_bedtime,
-        source: s.source,
+    .map(|s| {
+        let display_label = mask_app_label(
+            Some(s.app_package.as_str()),
+            Some(s.app_label.as_str()),
+            &user.private_packages,
+        )
+        .unwrap_or(s.app_label);
+        NightSessionDto {
+            id: s.id,
+            app_label: display_label,
+            started_at: s.started_at,
+            ended_at: s.ended_at,
+            duration_sec: s.duration_sec,
+            during_bedtime: s.during_bedtime,
+            source: s.source,
+        }
     })
     .collect();
 
@@ -338,17 +348,18 @@ async fn build_night_detail(
     .collect();
 
     let top_apps = sqlx::query_as::<_, CulpritRow>(
-        "SELECT app_label,
+        "SELECT CASE WHEN app_package = ANY($3) THEN 'Private App' ELSE app_label END AS app_label,
                 COALESCE(SUM(duration_sec), 0)::BIGINT AS total_duration_sec,
                 COUNT(*)::BIGINT AS session_count
          FROM usage_sessions
          WHERE user_id = $1 AND night_date = $2 AND during_bedtime = TRUE
-         GROUP BY app_label
+         GROUP BY 1
          ORDER BY total_duration_sec DESC
          LIMIT 10",
     )
     .bind(user.id)
     .bind(night_date)
+    .bind(&user.private_packages)
     .fetch_all(&state.db)
     .await?
     .into_iter()

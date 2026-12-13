@@ -17,6 +17,7 @@ pub struct UserRow {
     pub current_streak: i32,
     pub longest_streak: i32,
     pub share_stats_with_friends: bool,
+    pub private_packages: Vec<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -32,6 +33,7 @@ pub struct UserProfileDto {
     pub current_streak: i32,
     pub longest_streak: i32,
     pub share_stats_with_friends: bool,
+    pub private_packages: Vec<String>,
 }
 
 impl From<&UserRow> for UserProfileDto {
@@ -47,8 +49,24 @@ impl From<&UserRow> for UserProfileDto {
             current_streak: u.current_streak,
             longest_streak: u.longest_streak,
             share_stats_with_friends: u.share_stats_with_friends,
+            private_packages: u.private_packages.clone(),
         }
     }
+}
+
+pub const REDACTED_APP_LABEL: &str = "Private App";
+
+pub fn mask_app_label(
+    app_package: Option<&str>,
+    app_label: Option<&str>,
+    private_packages: &[String],
+) -> Option<String> {
+    if let Some(pkg) = app_package {
+        if !pkg.is_empty() && private_packages.iter().any(|p| p == pkg) {
+            return Some(REDACTED_APP_LABEL.to_string());
+        }
+    }
+    app_label.map(|s| s.to_string())
 }
 
 #[derive(Debug, Deserialize)]
@@ -73,6 +91,7 @@ pub struct UpdateSettingsRequest {
     pub grace_minutes: Option<i32>,
     pub fcm_token: Option<String>,
     pub share_stats_with_friends: Option<bool>,
+    pub private_packages: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]

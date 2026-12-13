@@ -32,26 +32,19 @@ class AppResolver(private val context: Context) {
     /**
      * Resolves [rawPackageName] into a displayable [ResolvedApp], returning null if it should be filtered
      * out as system noise (launchers, SystemUI, keyguard, IMEs).
-     * If [rawPackageName] is in [privatePackages], BOTH packageName and label are replaced locally
-     * before storage or transmission (spec §2.5 & §4.1).
+     * Reversible masking: keeps the real [packageName] and [label] for storage so unmasking restores
+     * historical entries, while flagging [ResolvedApp.isRedacted] and syncing `private_packages`
+     * so all friend/analytics/UI views dynamically render masked apps as "Private App".
      */
     fun resolve(rawPackageName: String, privatePackages: Set<String>): ResolvedApp? {
         if (rawPackageName.isBlank()) return null
         if (isSystemNoise(rawPackageName)) return null
 
-        if (rawPackageName in privatePackages) {
-            return ResolvedApp(
-                packageName = REDACTED_PACKAGE,
-                label = REDACTED_LABEL,
-                isRedacted = true,
-            )
-        }
-
         val label = resolveLabel(rawPackageName)
         return ResolvedApp(
             packageName = rawPackageName,
             label = label,
-            isRedacted = false,
+            isRedacted = rawPackageName in privatePackages,
         )
     }
 

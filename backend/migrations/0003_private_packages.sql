@@ -1,0 +1,2 @@
+ALTER TABLE users
+    ADD COLUMN IF NOT EXISTS private_packages TEXT[] NOT NULL DEFAULT '{}';

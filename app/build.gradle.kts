@@ -23,7 +23,12 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        buildConfigField("String", "API_BASE_URL", "\"https://your-app.onrender.com\"")
+        buildConfigField("String", "API_BASE_URL", "\"https://ojousama-api.onrender.com\"")
+        buildConfigField(
+            "String",
+            "GOOGLE_WEB_CLIENT_ID",
+            "\"292531602215-nv65kh1ri7m4bfl0t8ob3634j0mbvin9.apps.googleusercontent.com\""
+        )
     }
 
     buildTypes {
@@ -79,10 +84,13 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
 
-    // Firebase (Auth + FCM)
+    // Firebase (Auth + FCM) & Google Credential Manager Sign-In
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
     implementation(libs.firebase.messaging)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services.auth)
+    implementation(libs.googleid)
 
     // Unit testing
     testImplementation(libs.junit)

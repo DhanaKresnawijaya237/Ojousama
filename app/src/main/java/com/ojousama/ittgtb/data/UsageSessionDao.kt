@@ -27,6 +27,9 @@ interface UsageSessionDao {
     @Query("SELECT * FROM usage_sessions WHERE synced = 0 ORDER BY started_at_ms ASC LIMIT :limit")
     suspend fun getUnsyncedBatch(limit: Int = 100): List<UsageSessionEntity>
 
+    @Query("UPDATE usage_sessions SET synced = 1 WHERE id IN (:ids)")
+    suspend fun markSynced(ids: List<Long>)
+
     @Query("DELETE FROM usage_sessions WHERE night_date = :nightDate AND source = 'backfill'")
     suspend fun deleteBackfillForNight(nightDate: String)
 

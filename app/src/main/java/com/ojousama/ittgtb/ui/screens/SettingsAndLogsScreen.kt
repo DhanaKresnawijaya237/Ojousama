@@ -33,10 +33,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ojousama.ittgtb.data.TrackerLogEntity
+import com.ojousama.ittgtb.network.UserProfileDto
 import com.ojousama.ittgtb.tracking.BedtimeSchedule
 import com.ojousama.ittgtb.tracking.InstalledAppInfo
 import com.ojousama.ittgtb.ui.theme.LavenderAccent
 import com.ojousama.ittgtb.ui.theme.MidnightSurface
+import com.ojousama.ittgtb.ui.theme.RoseAlert
 import com.ojousama.ittgtb.ui.theme.TextSecondary
 import java.time.Instant
 import java.time.ZoneId
@@ -44,11 +46,15 @@ import java.time.format.DateTimeFormatter
 
 @Composable
 fun SettingsAndLogsScreen(
+    userProfile: UserProfileDto?,
+    apiBaseUrl: String,
     schedule: BedtimeSchedule,
     installedApps: List<InstalledAppInfo>,
     privatePackages: Set<String>,
     recentLogs: List<TrackerLogEntity>,
     onSaveSchedule: (Int, Int, Int, Int, Int) -> Unit,
+    onSaveApiUrl: (String) -> Unit,
+    onSignOut: () -> Unit,
     onTogglePrivateApp: (String) -> Unit,
     onCopyDiagnostics: () -> Unit,
     onClearLogs: () -> Unit,
@@ -59,6 +65,7 @@ fun SettingsAndLogsScreen(
     var endMinute by remember(schedule) { mutableIntStateOf(schedule.bedtimeEnd.minute) }
     var graceMin by remember(schedule) { mutableIntStateOf(schedule.graceMinutes) }
     var appQuery by remember { mutableStateOf("") }
+    var urlInput by remember(apiBaseUrl) { mutableStateOf(apiBaseUrl) }
 
     val filteredApps = remember(installedApps, appQuery) {
         if (appQuery.isBlank()) installedApps.take(15)
@@ -75,6 +82,58 @@ fun SettingsAndLogsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // Account & Server Card
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MidnightSurface),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column {
+                            Text(
+                                text = userProfile?.let { "@${it.username}" } ?: "Not signed in",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (userProfile != null) {
+                                Text(
+                                    text = "Streak: ${userProfile.currentStreak}d (best ${userProfile.longestStreak}d)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                        OutlinedButton(onClick = onSignOut) {
+                            Text("Sign Out", color = RoseAlert)
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = urlInput,
+                        onValueChange = { urlInput = it },
+                        label = { Text("Backend API URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedButton(
+                        onClick = { onSaveApiUrl(urlInput) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Update API URL")
+                    }
+                }
+            }
+        }
+
         // Bedtime Schedule Card
         item {
             Card(

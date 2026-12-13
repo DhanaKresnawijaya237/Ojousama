@@ -24,6 +24,9 @@ ojousama_spec.md
 *firebase-adminsdk*.json
 service-account*.json
 
+# Rust / Backend
+backend/target/
+
 # Node / Backend
 node_modules/
 dist/

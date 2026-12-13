@@ -1,0 +1,213 @@
+use chrono::{DateTime, NaiveTime, Utc};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+#[allow(dead_code)]
+pub struct UserRow {
+    pub id: Uuid,
+    pub firebase_uid: String,
+    pub username: String,
+    pub username_confirmed: bool,
+    pub fcm_token: Option<String>,
+    pub timezone: String,
+    pub bedtime_start: NaiveTime,
+    pub bedtime_end: NaiveTime,
+    pub grace_minutes: i32,
+    pub current_streak: i32,
+    pub longest_streak: i32,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UserProfileDto {
+    pub id: Uuid,
+    pub username: String,
+    pub username_confirmed: bool,
+    pub timezone: String,
+    pub bedtime_start: String, // HH:MM
+    pub bedtime_end: String,   // HH:MM
+    pub grace_minutes: i32,
+    pub current_streak: i32,
+    pub longest_streak: i32,
+}
+
+impl From<&UserRow> for UserProfileDto {
+    fn from(u: &UserRow) -> Self {
+        Self {
+            id: u.id,
+            username: u.username.clone(),
+            username_confirmed: u.username_confirmed,
+            timezone: u.timezone.clone(),
+            bedtime_start: u.bedtime_start.format("%H:%M").to_string(),
+            bedtime_end: u.bedtime_end.format("%H:%M").to_string(),
+            grace_minutes: u.grace_minutes,
+            current_streak: u.current_streak,
+            longest_streak: u.longest_streak,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AuthSessionRequest {
+    pub username: Option<String>,
+    pub fcm_token: Option<String>,
+    pub timezone: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AuthSessionResponse {
+    pub user: UserProfileDto,
+    pub server_now: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateSettingsRequest {
+    pub username: Option<String>,
+    pub timezone: Option<String>,
+    pub bedtime_start: Option<String>, // HH:MM or HH:MM:SS
+    pub bedtime_end: Option<String>,   // HH:MM or HH:MM:SS
+    pub grace_minutes: Option<i32>,
+    pub fcm_token: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UserSearchItem {
+    pub id: Uuid,
+    pub username: String,
+    pub friendship_status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FriendRequestPayload {
+    pub username: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FriendshipItemDto {
+    pub friendship_id: Uuid,
+    pub user_id: Uuid,
+    pub username: String,
+    pub status: String,
+    pub direction: String, // "incoming" | "outgoing" | "mutual"
+    pub current_streak: i32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FriendsListResponse {
+    pub accepted: Vec<FriendshipItemDto>,
+    pub incoming: Vec<FriendshipItemDto>,
+    pub outgoing: Vec<FriendshipItemDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FriendLiveStateDto {
+    pub user_id: Uuid,
+    pub username: String,
+    pub current_streak: i32,
+    pub bedtime_start: String,
+    pub bedtime_end: String,
+    pub timezone: String,
+    pub is_in_bedtime: bool,
+    pub is_screen_on: bool,
+    pub app_label: Option<String>,
+    pub state_started_at: Option<DateTime<Utc>>,
+    pub updated_at: Option<DateTime<Utc>>,
+    pub stale_after: Option<DateTime<Utc>>,
+    pub last_seen_at: Option<DateTime<Utc>>,
+    pub tracking_health: String, // "ok" | "permission_revoked" | "degraded" | "offline"
+}
+
+#[derive(Debug, Serialize)]
+pub struct FriendsLiveResponse {
+    pub server_now: DateTime<Utc>,
+    pub friends: Vec<FriendLiveStateDto>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TelemetryStateRequest {
+    pub installation_id: String,
+    pub seq: i64,
+    pub is_screen_on: bool,
+    pub app_package: Option<String>,
+    pub app_label: Option<String>,
+    #[serde(default)]
+    pub elapsed_ms: i64,
+    #[serde(default = "default_health_ok")]
+    pub tracking_health: String,
+}
+
+fn default_health_ok() -> String {
+    "ok".to_string()
+}
+
+#[derive(Debug, Serialize)]
+pub struct TelemetryStateResponse {
+    pub accepted: bool,
+    pub state_started_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub stale_after: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TelemetryHeartbeatRequest {
+    pub is_screen_on: bool,
+    #[serde(default = "default_health_ok")]
+    pub tracking_health: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TelemetryHeartbeatResponse {
+    pub ok: bool,
+    pub server_now: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TelemetrySessionInput {
+    pub client_session_id: Uuid,
+    #[serde(default = "default_source_live")]
+    pub source: String,
+    pub app_package: String,
+    pub app_label: String,
+    pub started_at: DateTime<Utc>,
+    pub ended_at: DateTime<Utc>,
+}
+
+fn default_source_live() -> String {
+    "live".to_string()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TelemetrySessionsBatchRequest {
+    pub sessions: Vec<TelemetrySessionInput>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TelemetrySessionsBatchResponse {
+    pub inserted_rows: usize,
+    pub received_sessions: usize,
+}
+
+/// Real-time server -> client WebSocket protocol (spec §7.2)
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum WsServerEvent {
+    Handshake {
+        server_now: DateTime<Utc>,
+    },
+    FriendStateUpdated {
+        user_id: Uuid,
+        is_screen_on: bool,
+        app_label: Option<String>,
+        state_started_at: DateTime<Utc>,
+        updated_at: DateTime<Utc>,
+        stale_after: Option<DateTime<Utc>>,
+        tracking_health: String,
+        is_in_bedtime: bool,
+    },
+    FriendOffline {
+        user_id: Uuid,
+        tracking_health: String,
+        updated_at: DateTime<Utc>,
+    },
+}

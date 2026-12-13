@@ -10,6 +10,7 @@ import androidx.work.WorkerParameters
 import com.ojousama.ittgtb.data.TrackerLogEntity
 import com.ojousama.ittgtb.data.TrackerPreferences
 import com.ojousama.ittgtb.data.TrackingDatabase
+import com.ojousama.ittgtb.network.TelemetryUploader
 import java.util.concurrent.TimeUnit
 
 /**
@@ -26,6 +27,7 @@ class TrackerHealthWorker(
     override suspend fun doWork(): Result {
         val prefs = TrackerPreferences(applicationContext)
         val db = TrackingDatabase.getInstance(applicationContext)
+        val uploader = TelemetryUploader(applicationContext)
         val now = System.currentTimeMillis()
 
         val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -45,6 +47,7 @@ class TrackerHealthWorker(
                 applicationContext,
                 "Usage Access permission was revoked. Tap to restore bedtime monitoring.",
             )
+            uploader.uploadHeartbeat(isScreenOn = isInteractive, health = TrackingHealth.PERMISSION_REVOKED)
             return Result.success()
         }
 
@@ -61,8 +64,13 @@ class TrackerHealthWorker(
                     },
                 )
             )
+            if (!restarted) {
+                uploader.uploadHeartbeat(isScreenOn = isInteractive, health = TrackingHealth.DEGRADED)
+            }
         } else if (isInteractive) {
             prefs.lastHeartbeatEpochMs = now
+            uploader.uploadHeartbeat(isScreenOn = true, health = TrackingHealth.OK)
+            uploader.flushPendingSessions()
             db.trackerLogDao().insert(
                 TrackerLogEntity(
                     timestampMs = now,

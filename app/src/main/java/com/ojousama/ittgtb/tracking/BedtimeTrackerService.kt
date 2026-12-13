@@ -17,6 +17,7 @@ import com.ojousama.ittgtb.data.TrackerLogEntity
 import com.ojousama.ittgtb.data.TrackerPreferences
 import com.ojousama.ittgtb.data.TrackingDatabase
 import com.ojousama.ittgtb.data.UsageSessionEntity
+import com.ojousama.ittgtb.network.TelemetryUploader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -60,6 +61,7 @@ class BedtimeTrackerService : LifecycleService() {
     private lateinit var db: TrackingDatabase
     private lateinit var appResolver: AppResolver
     private lateinit var backfillRunner: MorningBackfillRunner
+    private lateinit var uploader: TelemetryUploader
 
     private var pollingJob: Job? = null
     private var isReceiverRegistered = false
@@ -94,6 +96,7 @@ class BedtimeTrackerService : LifecycleService() {
         db = TrackingDatabase.getInstance(this)
         appResolver = AppResolver(this)
         backfillRunner = MorningBackfillRunner(this, prefs, db, appResolver)
+        uploader = TelemetryUploader(this)
 
         NotificationHelper.createChannels(this)
         NotificationHelper.clearDegradedAlert(this)
@@ -202,6 +205,7 @@ class BedtimeTrackerService : LifecycleService() {
         candidatePackage = null
         candidateFirstSeenMs = 0L
 
+        val health = evaluateHealth()
         val seq = prefs.nextSeq()
         _state.value = _state.value.copy(
             isScreenUnlocked = false,
@@ -210,9 +214,20 @@ class BedtimeTrackerService : LifecycleService() {
             currentAppRedacted = false,
             stateStartedAtMs = now,
             lastSeq = seq,
-            trackingHealth = evaluateHealth(),
+            trackingHealth = health,
         )
         logAsync("SCREEN", "Screen locked (seq=$seq) — polling paused")
+        lifecycleScope.launch(Dispatchers.IO) {
+            uploader.uploadLiveState(
+                seq = seq,
+                isScreenOn = false,
+                appPackage = null,
+                appLabel = null,
+                elapsedMs = 0L,
+                health = health,
+            )
+            uploader.flushPendingSessions()
+        }
     }
 
     private fun handleScreenUnlocked() {
@@ -251,11 +266,23 @@ class BedtimeTrackerService : LifecycleService() {
         val now = System.currentTimeMillis()
         if (!PermissionChecker.hasUsageStatsPermission(this)) {
             if (_state.value.trackingHealth != TrackingHealth.PERMISSION_REVOKED) {
+                val seq = prefs.nextSeq()
                 _state.value = _state.value.copy(
                     trackingHealth = TrackingHealth.PERMISSION_REVOKED,
+                    lastSeq = seq,
                     lastPollAtMs = now,
                 )
                 logAsync("PERMISSION", "PACKAGE_USAGE_STATS revoked during polling")
+                lifecycleScope.launch(Dispatchers.IO) {
+                    uploader.uploadLiveState(
+                        seq = seq,
+                        isScreenOn = true,
+                        appPackage = null,
+                        appLabel = null,
+                        elapsedMs = 0L,
+                        health = TrackingHealth.PERMISSION_REVOKED,
+                    )
+                }
             }
             return
         }
@@ -267,6 +294,9 @@ class BedtimeTrackerService : LifecycleService() {
         if (activeResolved != null && now - lastPeriodicFlushMs >= PERIODIC_FLUSH_MS) {
             checkpointActiveSession(now)
             lastPeriodicFlushMs = now
+            lifecycleScope.launch(Dispatchers.IO) {
+                uploader.flushPendingSessions()
+            }
         }
 
         if (recentPackage == null) {
@@ -330,6 +360,7 @@ class BedtimeTrackerService : LifecycleService() {
             candidateFirstSeenMs = 0L
 
             val seq = prefs.nextSeq()
+            val elapsedMs = (now - activeStartedAtMs).coerceAtLeast(0L)
             _state.value = _state.value.copy(
                 isScreenUnlocked = true,
                 currentAppPackage = resolved.packageName,
@@ -341,6 +372,16 @@ class BedtimeTrackerService : LifecycleService() {
                 lastPollAtMs = now,
             )
             logAsync("APP", "Active app -> ${resolved.label} (seq=$seq, redacted=${resolved.isRedacted})")
+            lifecycleScope.launch(Dispatchers.IO) {
+                uploader.uploadLiveState(
+                    seq = seq,
+                    isScreenOn = true,
+                    appPackage = resolved.packageName,
+                    appLabel = resolved.label,
+                    elapsedMs = elapsedMs,
+                    health = TrackingHealth.OK,
+                )
+            }
         } else {
             _state.value = _state.value.copy(
                 trackingHealth = TrackingHealth.OK,
@@ -418,7 +459,10 @@ class BedtimeTrackerService : LifecycleService() {
 
     private fun triggerMorningBackfillIfDue() {
         lifecycleScope.launch(Dispatchers.IO) {
-            backfillRunner.runForCompletedNight(now = Instant.now(), force = false)
+            val result = backfillRunner.runForCompletedNight(now = Instant.now(), force = false)
+            if (result.sessionsRecorded > 0) {
+                uploader.flushPendingSessions()
+            }
         }
     }
 

@@ -18,6 +18,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -35,6 +36,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ojousama.ittgtb.tracking.PermissionChecker
+import com.ojousama.ittgtb.ui.screens.AuthScreen
+import com.ojousama.ittgtb.ui.screens.FriendsDashboardScreen
 import com.ojousama.ittgtb.ui.screens.MonitorScreen
 import com.ojousama.ittgtb.ui.screens.SettingsAndLogsScreen
 import com.ojousama.ittgtb.ui.screens.SetupChecklistScreen
@@ -50,7 +53,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             OjousamaTheme {
-                OjousamaRoot(viewModel = viewModel)
+                OjousamaRoot(
+                    activityContext = this,
+                    viewModel = viewModel,
+                )
             }
         }
     }
@@ -58,9 +64,24 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OjousamaRoot(viewModel: MainViewModel) {
+private fun OjousamaRoot(
+    activityContext: Context,
+    viewModel: MainViewModel,
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    val isSignedIn by viewModel.isSignedIn.collectAsState()
+    val authLoading by viewModel.authLoading.collectAsState()
+    val authError by viewModel.authError.collectAsState()
+    val userProfile by viewModel.userProfile.collectAsState()
+
+    val liveFriends by viewModel.liveFriends.collectAsState()
+    val friendsList by viewModel.friendsList.collectAsState()
+    val searchResults by viewModel.searchResults.collectAsState()
+    val wsState by viewModel.wsState.collectAsState()
+    val clockOffsetMs by viewModel.clockOffsetMs.collectAsState()
+    val isRefreshingFriends by viewModel.isRefreshingFriends.collectAsState()
 
     val trackerState by viewModel.trackerState.collectAsState()
     val permissions by viewModel.permissions.collectAsState()
@@ -70,19 +91,40 @@ private fun OjousamaRoot(viewModel: MainViewModel) {
     val recentLogs by viewModel.recentLogs.collectAsState()
     val installedApps by viewModel.installedApps.collectAsState()
     val privatePackages by viewModel.privatePackages.collectAsState()
+    val apiBaseUrl by viewModel.apiBaseUrl.collectAsState()
     val statusBanner by viewModel.statusBanner.collectAsState()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
-    // Refresh permission statuses every time user returns from Android Settings
+    // Foreground-only WebSocket lifecycle + permission refresh on resume (spec §7.2)
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshPermissions()
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.onAppForegrounded()
+                Lifecycle.Event.ON_RESUME -> viewModel.refreshPermissions()
+                Lifecycle.Event.ON_STOP -> viewModel.onAppBackgrounded()
+                else -> {}
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val needsUsername = isSignedIn && userProfile?.usernameConfirmed == false
+    if (!isSignedIn || needsUsername) {
+        Surface(color = MidnightBg) {
+            AuthScreen(
+                isLoading = authLoading,
+                needsUsername = needsUsername,
+                errorMessage = authError,
+                onEmailSignIn = { email, pw -> viewModel.signInWithEmail(email, pw) },
+                onEmailSignUp = { email, pw -> viewModel.signUpWithEmail(email, pw) },
+                onGoogleSignIn = { viewModel.signInWithGoogle(activityContext) },
+                onConfirmUsername = { uname -> viewModel.confirmUsername(uname) },
+                onSignOut = { viewModel.signOut() },
+            )
+        }
+        return
     }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
@@ -111,18 +153,24 @@ private fun OjousamaRoot(viewModel: MainViewModel) {
                 NavigationBarItem(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    icon = { Text("🌙") },
-                    label = { Text("Monitor") },
+                    icon = { Text("👥") },
+                    label = { Text("Friends") },
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Text(if (permissions.allCoreGranted) "✓" else "!") },
-                    label = { Text("Setup") },
+                    icon = { Text("🌙") },
+                    label = { Text("Monitor") },
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
+                    icon = { Text(if (permissions.allCoreGranted) "✓" else "!") },
+                    label = { Text("Setup") },
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
                     icon = { Text("⚙") },
                     label = { Text("Settings") },
                 )
@@ -131,7 +179,24 @@ private fun OjousamaRoot(viewModel: MainViewModel) {
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding)) {
             when (selectedTab) {
-                0 -> MonitorScreen(
+                0 -> FriendsDashboardScreen(
+                    myProfile = userProfile,
+                    liveFriends = liveFriends,
+                    friendsList = friendsList,
+                    searchResults = searchResults,
+                    wsState = wsState,
+                    clockOffsetMs = clockOffsetMs,
+                    isRefreshing = isRefreshingFriends,
+                    statusBanner = statusBanner,
+                    onRefresh = { viewModel.refreshFriendsDashboard() },
+                    onSearchUsers = { q -> viewModel.searchUsers(q) },
+                    onSendFriendRequest = { uname -> viewModel.sendFriendRequest(uname) },
+                    onAcceptRequest = { id -> viewModel.acceptFriendRequest(id) },
+                    onDeclineRequest = { id -> viewModel.declineFriendRequest(id) },
+                    onRemoveFriend = { id -> viewModel.removeFriend(id) },
+                )
+
+                1 -> MonitorScreen(
                     trackerState = trackerState,
                     permissions = permissions,
                     schedule = schedule,
@@ -141,10 +206,10 @@ private fun OjousamaRoot(viewModel: MainViewModel) {
                     onStartService = { viewModel.startMonitoring() },
                     onStopService = { viewModel.stopMonitoring() },
                     onRunBackfill = { viewModel.runManualBackfill() },
-                    onOpenSetupTab = { selectedTab = 1 },
+                    onOpenSetupTab = { selectedTab = 2 },
                 )
 
-                1 -> SetupChecklistScreen(
+                2 -> SetupChecklistScreen(
                     permissions = permissions,
                     oemProfile = viewModel.oemProfile,
                     onRequestUsageAccess = {
@@ -174,7 +239,9 @@ private fun OjousamaRoot(viewModel: MainViewModel) {
                     onRefreshStatus = { viewModel.refreshPermissions() },
                 )
 
-                2 -> SettingsAndLogsScreen(
+                3 -> SettingsAndLogsScreen(
+                    userProfile = userProfile,
+                    apiBaseUrl = apiBaseUrl,
                     schedule = schedule,
                     installedApps = installedApps,
                     privatePackages = privatePackages,
@@ -182,6 +249,8 @@ private fun OjousamaRoot(viewModel: MainViewModel) {
                     onSaveSchedule = { sh, sm, eh, em, g ->
                         viewModel.updateSchedule(sh, sm, eh, em, g)
                     },
+                    onSaveApiUrl = { url -> viewModel.updateApiBaseUrl(url) },
+                    onSignOut = { viewModel.signOut() },
                     onTogglePrivateApp = { pkg -> viewModel.togglePrivateApp(pkg) },
                     onCopyDiagnostics = {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager

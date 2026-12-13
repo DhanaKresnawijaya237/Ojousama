@@ -2,6 +2,7 @@ package com.ojousama.ittgtb.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.ojousama.ittgtb.BuildConfig
 import com.ojousama.ittgtb.tracking.BedtimeSchedule
 import java.time.LocalTime
 import java.time.ZoneId
@@ -64,6 +65,11 @@ class TrackerPreferences(context: Context) {
         get() = prefs.getLong(KEY_LAST_HEARTBEAT_MS, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_HEARTBEAT_MS, value).apply()
 
+    var apiBaseUrl: String
+        get() = prefs.getString(KEY_API_BASE_URL, BuildConfig.API_BASE_URL)
+            ?.takeIf { it.isNotBlank() } ?: BuildConfig.API_BASE_URL
+        set(value) = prefs.edit().putString(KEY_API_BASE_URL, value.trim()).apply()
+
     fun getSchedule(): BedtimeSchedule = BedtimeSchedule(
         bedtimeStart = LocalTime.of(bedtimeStartHour, bedtimeStartMinute),
         bedtimeEnd = LocalTime.of(bedtimeEndHour, bedtimeEndMinute),
@@ -93,5 +99,6 @@ class TrackerPreferences(context: Context) {
         private const val KEY_PRIVATE_PACKAGES = "private_packages"
         private const val KEY_LAST_BACKFILLED_NIGHT = "last_backfilled_night_date"
         private const val KEY_LAST_HEARTBEAT_MS = "last_heartbeat_epoch_ms"
+        private const val KEY_API_BASE_URL = "api_base_url"
     }
 }

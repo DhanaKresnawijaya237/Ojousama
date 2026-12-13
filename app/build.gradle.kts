@@ -9,7 +9,9 @@ plugins {
 android {
     namespace = "com.ojousama.ittgtb"
     compileSdk {
-        version = release(37)
+        version = release(37) {
+            minorApiLevel = 1
+        }
     }
 
     defaultConfig {
@@ -81,4 +83,7 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
     implementation(libs.firebase.messaging)
+
+    // Unit testing
+    testImplementation(libs.junit)
 }

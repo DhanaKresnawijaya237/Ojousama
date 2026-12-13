@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Ojousama</string>
+    <string name="tracking_channel_name">Bedtime Tracking Status</string>
+    <string name="tracking_channel_desc">Persistent notification keeping bedtime accountability monitoring alive.</string>
+    <string name="alert_channel_name">Tracking Integrity Alerts</string>
+    <string name="alert_channel_desc">Alerts when tracking is interrupted by OEM restrictions or missing permissions.</string>
+    <string name="nudge_channel_name">Bedtime Nudges</string>
+    <string name="nudge_channel_desc">High-priority social nudges from friends past bedtime.</string>
+</resources>

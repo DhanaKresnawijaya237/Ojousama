@@ -970,6 +970,8 @@ fun NightDetailSheet(
             // Visual Bedtime Window Timeline Bar
             val winStart = parseIsoEpochSheet(detail.summary?.bedtimeTargetStart)
             val winEnd = parseIsoEpochSheet(detail.summary?.bedtimeTargetEnd)
+            val axisStartLabel = winStart?.let { timeFmt.format(Instant.ofEpochMilli(it)) } ?: bedtimeStartLabel
+            val axisEndLabel = winEnd?.let { timeFmt.format(Instant.ofEpochMilli(it)) } ?: bedtimeEndLabel
 
             Column(
                 modifier = Modifier
@@ -984,9 +986,9 @@ fun NightDetailSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(bedtimeStartLabel, color = Slate400, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                    Text(axisStartLabel, color = Slate400, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                     Text("Bedtime Window", color = Moon300, fontSize = 10.sp, fontWeight = FontWeight.Medium)
-                    Text(bedtimeEndLabel, color = Slate400, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                    Text(axisEndLabel, color = Slate400, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                 }
 
                 Box(

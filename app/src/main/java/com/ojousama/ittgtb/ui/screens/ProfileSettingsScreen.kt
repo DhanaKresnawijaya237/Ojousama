@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Shield
@@ -49,6 +50,7 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TimePickerDefaults
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +73,7 @@ import com.ojousama.ittgtb.data.TrackerLogEntity
 import com.ojousama.ittgtb.network.UserProfileDto
 import com.ojousama.ittgtb.tracking.BedtimeSchedule
 import com.ojousama.ittgtb.tracking.LiveTrackerState
+import com.ojousama.ittgtb.tracking.NightDateCalculator
 import com.ojousama.ittgtb.tracking.PermissionSnapshot
 import com.ojousama.ittgtb.ui.components.NightCard
 import com.ojousama.ittgtb.ui.components.UserAvatar
@@ -91,6 +94,7 @@ import com.ojousama.ittgtb.ui.theme.Slate200
 import com.ojousama.ittgtb.ui.theme.Slate300
 import com.ojousama.ittgtb.ui.theme.Slate400
 import com.ojousama.ittgtb.ui.theme.Slate500
+import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -133,6 +137,21 @@ fun ProfileSettingsScreen(
     var editingTimeTarget by remember { mutableStateOf<String?>(null) } // "start" | "end" | null
     var devExpanded by remember { mutableStateOf(false) }
     var urlInput by remember(apiBaseUrl) { mutableStateOf(apiBaseUrl) }
+    var nowInstant by remember { mutableStateOf(Instant.now()) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            nowInstant = Instant.now()
+        }
+    }
+
+    val isScheduleLocked = remember(nowInstant, schedule) {
+        NightDateCalculator.isInsideBedtime(nowInstant, schedule)
+    }
+    val unlockTimeText = remember(schedule) {
+        "%02d:%02d".format(schedule.bedtimeEnd.hour, schedule.bedtimeEnd.minute)
+    }
 
     val grantedCount = listOf(
         permissions.hasUsageAccess,
@@ -358,6 +377,32 @@ fun ProfileSettingsScreen(
                         )
                     }
 
+                    if (isScheduleLocked) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Amber400.copy(alpha = 0.12f))
+                                .border(1.dp, Amber400.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = Amber300,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "Locked during active bedtime · unlocks at $unlockTimeText",
+                                color = Amber300,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -365,13 +410,15 @@ fun ProfileSettingsScreen(
                         ScheduleTimeTile(
                             label = "BEDTIME START",
                             timeText = "%02d:%02d".format(startHour, startMinute),
-                            onClick = { editingTimeTarget = "start" },
+                            enabled = !isScheduleLocked,
+                            onClick = { if (!isScheduleLocked) editingTimeTarget = "start" },
                             modifier = Modifier.weight(1f),
                         )
                         ScheduleTimeTile(
                             label = "WAKE TIME",
                             timeText = "%02d:%02d".format(endHour, endMinute),
-                            onClick = { editingTimeTarget = "end" },
+                            enabled = !isScheduleLocked,
+                            onClick = { if (!isScheduleLocked) editingTimeTarget = "end" },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -384,7 +431,7 @@ fun ProfileSettingsScreen(
                             Text("Grace Buffer", color = Slate300, fontSize = 12.sp)
                             Text(
                                 text = "$graceMin min",
-                                color = Champagne300,
+                                color = if (isScheduleLocked) Slate400 else Champagne300,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -393,6 +440,7 @@ fun ProfileSettingsScreen(
                         Slider(
                             value = graceMin.toFloat(),
                             onValueChange = { graceMin = it.roundToInt().coerceIn(0, 30) },
+                            enabled = !isScheduleLocked,
                             valueRange = 0f..30f,
                             steps = 29,
                             colors = SliderDefaults.colors(
@@ -401,6 +449,11 @@ fun ProfileSettingsScreen(
                                 inactiveTrackColor = Obsidian800,
                                 activeTickColor = Color.Transparent,
                                 inactiveTickColor = Color.Transparent,
+                                disabledThumbColor = Slate500,
+                                disabledActiveTrackColor = Obsidian700,
+                                disabledInactiveTrackColor = Obsidian800,
+                                disabledActiveTickColor = Color.Transparent,
+                                disabledInactiveTickColor = Color.Transparent,
                             ),
                         )
                         Row(
@@ -417,17 +470,38 @@ fun ProfileSettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
-                            .background(Moon500)
-                            .clickable { onSaveSchedule(startHour, startMinute, endHour, endMinute, graceMin) }
+                            .background(if (isScheduleLocked) Obsidian800 else Moon500)
+                            .then(
+                                if (isScheduleLocked) {
+                                    Modifier.border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                                } else {
+                                    Modifier.clickable {
+                                        onSaveSchedule(startHour, startMinute, endHour, endMinute, graceMin)
+                                    }
+                                }
+                            )
                             .padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = "Save Bedtime Schedule",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (isScheduleLocked) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    tint = Slate400,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                            Text(
+                                text = if (isScheduleLocked) "Locked until $unlockTimeText" else "Save Bedtime Schedule",
+                                color = if (isScheduleLocked) Slate400 else Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                     }
                 }
             }
@@ -768,20 +842,25 @@ fun ProfileSettingsScreen(
 private fun ScheduleTimeTile(
     label: String,
     timeText: String,
+    enabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(Obsidian900)
-            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .background(if (enabled) Obsidian900 else Obsidian900.copy(alpha = 0.55f))
+            .border(
+                1.dp,
+                Color.White.copy(alpha = if (enabled) 0.10f else 0.05f),
+                RoundedCornerShape(16.dp),
+            )
+            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(12.dp),
     ) {
         Text(
             text = label,
-            color = Slate400,
+            color = if (enabled) Slate400 else Slate500,
             fontSize = 10.sp,
             fontWeight = FontWeight.Medium,
             letterSpacing = 0.5.sp,
@@ -789,7 +868,7 @@ private fun ScheduleTimeTile(
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = timeText,
-            color = Color.White,
+            color = if (enabled) Color.White else Slate400,
             fontFamily = FontFamily.Monospace,
             fontSize = 20.sp,
             fontWeight = FontWeight.SemiBold,

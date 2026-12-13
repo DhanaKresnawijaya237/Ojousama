@@ -4,6 +4,7 @@ use crate::models::{
     AuthSessionRequest, AuthSessionResponse, UpdateSettingsRequest, UserProfileDto, UserRow,
     UserSearchItem,
 };
+use crate::schedule::{is_in_bedtime, BedtimeSchedule};
 use crate::state::AppState;
 use axum::extract::{Query, State};
 use axum::Json;
@@ -159,6 +160,20 @@ pub async fn update_settings(
         }
         None => user.grace_minutes,
     };
+
+    let schedule_changed = new_start != user.bedtime_start
+        || new_end != user.bedtime_end
+        || new_grace != user.grace_minutes;
+    if schedule_changed {
+        let current_schedule =
+            BedtimeSchedule::parse(user.bedtime_start, user.bedtime_end, &user.timezone);
+        if is_in_bedtime(Utc::now(), &current_schedule) {
+            return Err(AppError::Conflict(format!(
+                "Bedtime schedule is locked during active bedtime (unlocks at {})",
+                user.bedtime_end.format("%H:%M")
+            )));
+        }
+    }
 
     let new_fcm = payload.fcm_token.or(user.fcm_token);
     let new_share_stats = payload

@@ -35,6 +35,7 @@ import com.ojousama.ittgtb.tracking.BedtimeTrackerService
 import com.ojousama.ittgtb.tracking.InstalledAppInfo
 import com.ojousama.ittgtb.tracking.LiveTrackerState
 import com.ojousama.ittgtb.tracking.MorningBackfillRunner
+import com.ojousama.ittgtb.tracking.NightDateCalculator
 import com.ojousama.ittgtb.tracking.OemSurvivalProfile
 import com.ojousama.ittgtb.tracking.PermissionChecker
 import com.ojousama.ittgtb.tracking.PermissionSnapshot
@@ -825,12 +826,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         endMinute: Int,
         graceMinutes: Int,
     ) {
-        prefs.bedtimeStartHour = startHour
-        prefs.bedtimeStartMinute = startMinute
-        prefs.bedtimeEndHour = endHour
-        prefs.bedtimeEndMinute = endMinute
-        prefs.graceMinutes = graceMinutes
-        _schedule.value = prefs.getSchedule()
+        val current = _schedule.value
+        val now = Instant.ofEpochMilli(System.currentTimeMillis() + _clockOffsetMs.value)
+        if (NightDateCalculator.isInsideBedtime(now, current)) {
+            val unlockAt = "%02d:%02d".format(current.bedtimeEnd.hour, current.bedtimeEnd.minute)
+            showToast(
+                "Bedtime schedule is locked during active bedtime (unlocks at $unlockAt).",
+                ToastTone.WARN,
+            )
+            return
+        }
 
         if (_isSignedIn.value) {
             viewModelScope.launch {
@@ -844,12 +849,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     )
                     _userProfile.value = updated
+                    applyRemoteScheduleLocally(updated)
                     showToast("Bedtime schedule saved & synced.", ToastTone.SUCCESS)
+                } catch (e: ApiException) {
+                    if (e.code == 409) {
+                        showToast(e.message ?: "Bedtime schedule is locked during active bedtime.", ToastTone.WARN)
+                    } else {
+                        showToast("Could not save schedule: ${e.message}", ToastTone.WARN)
+                    }
                 } catch (e: Exception) {
-                    showToast("Saved locally; sync failed: ${e.message}", ToastTone.WARN)
+                    showToast("Could not save schedule: ${e.message}", ToastTone.WARN)
                 }
             }
         } else {
+            prefs.bedtimeStartHour = startHour
+            prefs.bedtimeStartMinute = startMinute
+            prefs.bedtimeEndHour = endHour
+            prefs.bedtimeEndMinute = endMinute
+            prefs.graceMinutes = graceMinutes
+            _schedule.value = prefs.getSchedule()
             showToast("Bedtime schedule saved locally.", ToastTone.SUCCESS)
         }
     }

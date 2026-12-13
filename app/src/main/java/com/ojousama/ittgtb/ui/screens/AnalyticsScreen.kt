@@ -12,13 +12,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -41,9 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -315,6 +316,8 @@ fun AnalyticsScreen(
             ScreenTimeTrendCard(
                 nights = summary.nights,
                 graceMinutes = summary.graceMinutes,
+                selectedDays = selectedDays,
+                onSelectNight = onSelectNight,
             )
         }
 
@@ -520,10 +523,18 @@ private fun HeatmapLegendDot(label: String, color: Color) {
 private fun ScreenTimeTrendCard(
     nights: List<NightlySummaryDto>,
     graceMinutes: Int,
+    selectedDays: Int,
+    onSelectNight: (String) -> Unit,
 ) {
     val avgUsageMin = remember(nights) {
         if (nights.isEmpty()) 0
         else (nights.map { it.totalBedtimeUsageSec }.average() / 60.0).roundToInt()
+    }
+    val byDate = remember(nights) { nights.associateBy { it.nightDate } }
+    val today = remember { LocalDate.now() }
+    val slotDates = remember(today, selectedDays) {
+        val count = selectedDays.coerceIn(7, 30)
+        (count - 1 downTo 0).map { offset -> today.minusDays(offset.toLong()) }
     }
 
     NightCard(
@@ -539,14 +550,21 @@ private fun ScreenTimeTrendCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Column {
+                    Text(
+                        text = "Late-Night Screen Time",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Phone use during bedtime · dashed = ${graceMinutes}m grace",
+                        color = Slate500,
+                        fontSize = 10.sp,
+                    )
+                }
                 Text(
-                    text = "Late-Night Screen Time",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "Avg ${avgUsageMin}m / night",
+                    text = "Avg ${avgUsageMin}m",
                     color = Slate400,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
@@ -568,108 +586,170 @@ private fun ScreenTimeTrendCard(
                     25 * 60,
                 )
                 val maxMin = (maxSec / 60).coerceAtLeast(1)
+                val graceFrac = (graceSec.toFloat() / maxSec.toFloat()).coerceIn(0f, 1f)
+                val chartHeight = 152.dp
 
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        // Left Y-axis ticks
-                        Column(
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    // Left Y-axis ticks
+                    Column(
+                        modifier = Modifier
+                            .height(chartHeight)
+                            .padding(end = 8.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        horizontalAlignment = Alignment.End,
+                    ) {
+                        Text("${maxMin}m", color = Slate500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        Text("${maxMin / 2}m", color = Slate500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        Text("0m", color = Slate500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        BoxWithConstraints(
                             modifier = Modifier
-                                .height(152.dp)
-                                .padding(end = 8.dp),
-                            verticalArrangement = Arrangement.SpaceBetween,
-                            horizontalAlignment = Alignment.End,
+                                .fillMaxWidth()
+                                .height(chartHeight),
                         ) {
-                            Text("${maxMin}m", color = Slate500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                            Text("${maxMin / 2}m", color = Slate500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                            Text("0m", color = Slate500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                        }
+                            val totalH = maxHeight
+                            val graceLineOffsetY = totalH * (1f - graceFrac)
 
-                        Column(modifier = Modifier.weight(1f)) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(152.dp),
-                            ) {
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    // Subtle horizontal gridlines
-                                    listOf(0f, 0.5f, 1f).forEach { frac ->
-                                        val gy = size.height * frac
-                                        drawLine(
-                                            color = Color.White.copy(alpha = 0.05f),
-                                            start = Offset(0f, gy),
-                                            end = Offset(size.width, gy),
-                                            strokeWidth = 1f,
-                                        )
-                                    }
-
-                                    val count = nights.size.coerceAtLeast(1)
-                                    val gap = if (count <= 10) 8.dp.toPx() else 3.dp.toPx()
-                                    val rawBarW = ((size.width - gap * (count - 1)) / count)
-                                    val barW = rawBarW.coerceIn(4f, 24.dp.toPx())
-                                    val totalUsedW = count * barW + (count - 1) * gap
-                                    val startX = ((size.width - totalUsedW) / 2f).coerceAtLeast(0f)
-
-                                    nights.forEachIndexed { idx, night ->
-                                        val ratio = (night.totalBedtimeUsageSec.toFloat() / maxSec.toFloat()).coerceIn(0f, 1f)
-                                        val barH = (size.height * ratio).coerceAtLeast(4f)
-                                        val x = startX + idx * (barW + gap)
-                                        val y = size.height - barH
-                                        val barColor = when (night.outcome) {
-                                            "passed" -> Mint400.copy(alpha = 0.85f)
-                                            "failed" -> Coral400.copy(alpha = 0.88f)
-                                            else -> Amber400.copy(alpha = 0.72f)
-                                        }
-                                        drawRoundRect(
-                                            color = barColor,
-                                            topLeft = Offset(x, y),
-                                            size = Size(barW, barH),
-                                            cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
-                                        )
-                                    }
-
-                                    // Champagne dashed grace threshold line
-                                    val graceY = size.height * (1f - (graceSec.toFloat() / maxSec.toFloat()).coerceIn(0f, 1f))
+                            // Background gridlines + champagne dashed grace threshold line
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                listOf(0f, 0.5f, 1f).forEach { frac ->
+                                    val gy = size.height * frac
                                     drawLine(
-                                        color = Champagne400.copy(alpha = 0.85f),
-                                        start = Offset(0f, graceY),
-                                        end = Offset(size.width, graceY),
-                                        strokeWidth = 1.5.dp.toPx(),
-                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)),
+                                        color = Color.White.copy(alpha = 0.05f),
+                                        start = Offset(0f, gy),
+                                        end = Offset(size.width, gy),
+                                        strokeWidth = 1f,
                                     )
                                 }
+                                val graceY = size.height * (1f - graceFrac)
+                                drawLine(
+                                    color = Champagne400.copy(alpha = 0.85f),
+                                    start = Offset(0f, graceY),
+                                    end = Offset(size.width, graceY),
+                                    strokeWidth = 1.5.dp.toPx(),
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)),
+                                )
+                            }
 
-                                // Grace badge aligned cleanly at top-right
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Obsidian900.copy(alpha = 0.82f))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                                ) {
-                                    Text(
-                                        text = "Grace ${graceMinutes}m",
-                                        color = Champagne400,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    )
+                            // Bars aligned to full 7D / 30D calendar slots
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.spacedBy(if (selectedDays <= 7) 6.dp else 2.dp),
+                                verticalAlignment = Alignment.Bottom,
+                            ) {
+                                slotDates.forEach { date ->
+                                    val key = date.toString()
+                                    val night = byDate[key]
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .let { mod ->
+                                                if (night != null) mod.clickable { onSelectNight(key) } else mod
+                                            },
+                                        contentAlignment = Alignment.BottomCenter,
+                                    ) {
+                                        if (night != null) {
+                                            val ratio = (night.totalBedtimeUsageSec.toFloat() / maxSec.toFloat()).coerceIn(0f, 1f)
+                                            val mins = (night.totalBedtimeUsageSec / 60.0).roundToInt()
+                                            val barColor = when (night.outcome) {
+                                                "passed" -> Mint400.copy(alpha = 0.88f)
+                                                "failed" -> Coral400.copy(alpha = 0.90f)
+                                                else -> Amber400.copy(alpha = 0.78f)
+                                            }
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Bottom,
+                                                modifier = Modifier.fillMaxHeight(),
+                                            ) {
+                                                if (selectedDays <= 7) {
+                                                    Text(
+                                                        text = "${mins}m",
+                                                        color = barColor,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.padding(bottom = 2.dp),
+                                                    )
+                                                }
+                                                val barHeightDp = (totalH * ratio).coerceAtLeast(4.dp)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(if (selectedDays <= 7) 0.72f else 0.92f)
+                                                        .height(barHeightDp)
+                                                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 2.dp, bottomEnd = 2.dp))
+                                                        .background(barColor),
+                                                )
+                                            }
+                                        } else {
+                                            // Subtle placeholder dot for days without recorded data
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(if (selectedDays <= 7) 0.55f else 0.8f)
+                                                    .height(2.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White.copy(alpha = 0.08f)),
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(6.dp))
+                            // Grace badge anchored directly above the dashed grace line
+                            val badgeY = (graceLineOffsetY - 18.dp).coerceIn(0.dp, totalH - 18.dp)
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(y = badgeY)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(Obsidian900.copy(alpha = 0.88f))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                            ) {
+                                Text(
+                                    text = "Grace ${graceMinutes}m",
+                                    color = Champagne400,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        // X-axis date labels aligned directly beneath each bar
+                        if (selectedDays <= 7) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                slotDates.forEach { date ->
+                                    val isRecorded = byDate.containsKey(date.toString())
+                                    Box(
+                                        modifier = Modifier.weight(1f),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "%02d/%02d".format(date.monthValue, date.dayOfMonth),
+                                            color = if (isRecorded) Slate300 else Slate500,
+                                            fontSize = 9.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                val firstLabel = nights.first().nightDate.takeLast(5)
-                                val midLabel = nights[nights.size / 2].nightDate.takeLast(5)
-                                val lastLabel = nights.last().nightDate.takeLast(5)
-                                Text(firstLabel, color = Slate500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                                if (nights.size > 2) {
-                                    Text(midLabel, color = Slate500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                                }
-                                if (nights.size > 1) {
-                                    Text(lastLabel, color = Slate500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                                }
+                                val first = slotDates.first()
+                                val mid = slotDates[slotDates.size / 2]
+                                val last = slotDates.last()
+                                Text("%02d/%02d".format(first.monthValue, first.dayOfMonth), color = Slate500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                                Text("%02d/%02d".format(mid.monthValue, mid.dayOfMonth), color = Slate500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                                Text("%02d/%02d".format(last.monthValue, last.dayOfMonth), color = Slate500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                             }
                         }
                     }

@@ -386,6 +386,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     bedtimeEnd = endStr,
                     graceMinutes = graceMinutes,
                 )
+                // Verify the backend persisted the onboarding schedule; fallback to PATCH if needed
+                val currentProfile = _userProfile.value
+                if (currentProfile != null &&
+                    (currentProfile.bedtimeStart != startStr ||
+                        currentProfile.bedtimeEnd != endStr ||
+                        currentProfile.graceMinutes != graceMinutes)
+                ) {
+                    val patched = apiClient.updateSettings(
+                        UpdateSettingsRequest(
+                            timezone = ZoneId.systemDefault().id,
+                            bedtimeStart = startStr,
+                            bedtimeEnd = endStr,
+                            graceMinutes = graceMinutes,
+                        )
+                    )
+                    _userProfile.value = patched
+                    applyRemoteScheduleLocally(patched)
+                }
                 showToast("Welcome to Ojousama, @$clean!", ToastTone.SUCCESS)
             } catch (e: Exception) {
                 _authError.value = e.message ?: "Could not complete setup"

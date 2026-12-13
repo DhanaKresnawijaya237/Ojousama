@@ -441,11 +441,11 @@ private fun UsernameOnboardingContent(
     onSignOut: () -> Unit,
 ) {
     var username by remember { mutableStateOf("") }
-    var startHour by remember(initialSchedule) { mutableIntStateOf(initialSchedule.bedtimeStart.hour) }
-    var startMinute by remember(initialSchedule) { mutableIntStateOf(initialSchedule.bedtimeStart.minute) }
-    var endHour by remember(initialSchedule) { mutableIntStateOf(initialSchedule.bedtimeEnd.hour) }
-    var endMinute by remember(initialSchedule) { mutableIntStateOf(initialSchedule.bedtimeEnd.minute) }
-    var graceMin by remember(initialSchedule) { mutableIntStateOf(initialSchedule.graceMinutes.coerceIn(0, 30)) }
+    var startHour by remember { mutableIntStateOf(initialSchedule.bedtimeStart.hour) }
+    var startMinute by remember { mutableIntStateOf(initialSchedule.bedtimeStart.minute) }
+    var endHour by remember { mutableIntStateOf(initialSchedule.bedtimeEnd.hour) }
+    var endMinute by remember { mutableIntStateOf(initialSchedule.bedtimeEnd.minute) }
+    var graceMin by remember { mutableIntStateOf(initialSchedule.graceMinutes.coerceIn(0, 30)) }
     var editingTimeTarget by remember { mutableStateOf<String?>(null) } // "start" | "end" | null
     val valid = username.length in 3..24
 

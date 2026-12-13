@@ -12,7 +12,20 @@
           "package_name": "com.ojousama.ittgtb"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "292531602215-g613fllgmv687fktsga4ljrj0ln863ts.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.ojousama.ittgtb",
+            "certificate_hash": "b4f03ea57758e128843b61d453abde55d122c89d"
+          }
+        },
+        {
+          "client_id": "292531602215-nv65kh1ri7m4bfl0t8ob3634j0mbvin9.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyC81oRoEyKKejs3L8oowijMXoElBqOOu3k"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "292531602215-nv65kh1ri7m4bfl0t8ob3634j0mbvin9.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }

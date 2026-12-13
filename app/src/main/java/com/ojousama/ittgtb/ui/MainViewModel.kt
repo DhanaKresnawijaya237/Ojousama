@@ -40,6 +40,7 @@ import com.ojousama.ittgtb.tracking.OemSurvivalProfile
 import com.ojousama.ittgtb.tracking.PermissionChecker
 import com.ojousama.ittgtb.tracking.PermissionSnapshot
 import com.ojousama.ittgtb.tracking.TrackerHealthWorker
+import com.ojousama.ittgtb.widget.WidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -436,6 +437,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _analyticsBlockedReason.value = null
             _selectedNightDetail.value = null
             _authError.value = null
+            WidgetUpdater.clearAndUpdate(appContext)
             showToast("Signed out.")
         }
     }
@@ -591,6 +593,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _liveFriends.value = liveResp.friends
                 _friendsList.value = apiClient.listFriends()
+                WidgetUpdater.pushSnapshotAndUpdate(appContext, liveResp.friends, _clockOffsetMs.value)
                 if (!silent) showToast("Live presence synced.", ToastTone.SUCCESS)
             } catch (e: Exception) {
                 if (!silent) showToast("Refresh failed: ${e.message}", ToastTone.ERROR)
@@ -816,6 +819,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val next = current.toMutableList()
         next[idx] = updated
         _liveFriends.value = next
+        WidgetUpdater.pushSnapshotAndUpdate(appContext, next, _clockOffsetMs.value)
     }
 
     // --- Phase 1 Tracking & Settings Controls ---

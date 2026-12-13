@@ -7,6 +7,7 @@ import com.ojousama.ittgtb.data.TrackerPreferences
 import com.ojousama.ittgtb.network.OjousamaApiClient
 import com.ojousama.ittgtb.network.UpdateSettingsRequest
 import com.ojousama.ittgtb.tracking.NotificationHelper
+import com.ojousama.ittgtb.widget.WidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -54,6 +55,7 @@ class OjousamaMessagingService : FirebaseMessagingService() {
                     title = title,
                     body = body,
                 )
+                WidgetUpdater.refreshFromNetworkAsync(this)
             }
 
             "social_nudge" -> {
@@ -64,6 +66,7 @@ class OjousamaMessagingService : FirebaseMessagingService() {
                     title = title,
                     body = body,
                 )
+                WidgetUpdater.refreshFromNetworkAsync(this)
             }
         }
     }

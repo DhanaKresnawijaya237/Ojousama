@@ -86,5 +86,37 @@
             </intent-filter>
         </receiver>
 
+        <!-- Home Screen Widget: 4x2 Scrollable Night Watch -->
+        <receiver
+            android:name=".widget.NightWatchWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_night_watch_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_night_watch_info" />
+        </receiver>
+
+        <!-- Home Screen Widget: 2x2 Compact Night Watch -->
+        <receiver
+            android:name=".widget.CompactNightWatchWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_compact_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_compact_night_watch_info" />
+        </receiver>
+
+        <!-- RemoteViewsService backing the 4x2 widget's scrollable friend ListView -->
+        <service
+            android:name=".widget.NightWatchListService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
     </application>
 </manifest>

@@ -8,4 +8,8 @@
     <string name="nudge_channel_desc">High-priority social nudges from friends past bedtime.</string>
     <string name="breach_channel_name">Friend Bedtime Alerts</string>
     <string name="breach_channel_desc">Automatic alerts when a trusted friend stays up past their bedtime.</string>
+    <string name="widget_night_watch_label">Ojousama Night Watch (4×2)</string>
+    <string name="widget_night_watch_desc">Scrollable live friend watch with Chronometer timers and one-tap Nudge.</string>
+    <string name="widget_compact_label">Ojousama Compact (2×2)</string>
+    <string name="widget_compact_desc">Compact friend watch with live timer, pager, and one-tap Nudge.</string>
 </resources>

@@ -61,6 +61,7 @@ import com.ojousama.ittgtb.network.CulpritAppDto
 import com.ojousama.ittgtb.network.FriendLiveStateDto
 import com.ojousama.ittgtb.network.HeatmapDayDto
 import com.ojousama.ittgtb.network.NightlySummaryDto
+import com.ojousama.ittgtb.network.TonightLiveDto
 import com.ojousama.ittgtb.ui.AnalyticsFriendTarget
 import com.ojousama.ittgtb.ui.components.NightCard
 import com.ojousama.ittgtb.ui.components.formatCompactMin
@@ -268,6 +269,18 @@ fun AnalyticsScreen(
             return@LazyColumn
         }
 
+        // 0. Live "Tonight So Far" Card (shown only while inside active sleep window)
+        summary.tonight?.let { tonight ->
+            item {
+                TonightLiveCard(
+                    tonight = tonight,
+                    bedtimeEnd = summary.bedtimeEnd,
+                    graceMinutes = summary.graceMinutes,
+                    onClick = { onSelectNight(tonight.nightDate) },
+                )
+            }
+        }
+
         // 1. Streak Hero Bento (3 equal tiles)
         item {
             val passedCount = summary.nights.count { it.outcome == "passed" }
@@ -335,6 +348,110 @@ fun AnalyticsScreen(
                 apps = summary.topCulpritApps,
                 days = selectedDays,
             )
+        }
+    }
+}
+
+@Composable
+private fun TonightLiveCard(
+    tonight: TonightLiveDto,
+    bedtimeEnd: String,
+    graceMinutes: Int,
+    onClick: () -> Unit,
+) {
+    val accent = if (tonight.graceExceeded) Coral400 else Mint400
+    val statusLabel = if (tonight.graceExceeded) "OVER GRACE" else "IN PROGRESS"
+    val usageLabel = if (tonight.totalBedtimeUsageSec <= 0) {
+        "0m"
+    } else if (tonight.totalBedtimeUsageSec < 60) {
+        "${tonight.totalBedtimeUsageSec}s"
+    } else {
+        formatCompactMin(tonight.totalBedtimeUsageSec.toLong())
+    }
+
+    NightCard(
+        cornerRadius = 20.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(accent),
+                    )
+                    Text(
+                        text = "TONIGHT · $statusLabel",
+                        color = accent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.7.sp,
+                    )
+                }
+                Text(
+                    text = "Finalizes at $bedtimeEnd",
+                    color = Slate400,
+                    fontSize = 11.sp,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = usageLabel,
+                        color = Color.White,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Text(
+                        text = buildString {
+                            append("Bedtime usage so far")
+                            if (graceMinutes > 0) append(" · ${graceMinutes}m grace")
+                        },
+                        color = Slate400,
+                        fontSize = 11.sp,
+                    )
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "${tonight.unlockCount} ${if (tonight.unlockCount == 1) "unlock" else "unlocks"}",
+                        color = Slate300,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = tonight.topAppLabel?.let { "Top: $it" } ?: "No apps opened yet",
+                        color = Slate400,
+                        fontSize = 11.sp,
+                    )
+                }
+            }
         }
     }
 }

@@ -248,6 +248,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_isSignedIn.value && _userProfile.value?.usernameConfirmed == true) {
             liveWs.connect()
             refreshFriendsDashboard(silent = true)
+            if (_analyticsSummary.value != null) {
+                loadAnalytics(days = _analyticsDays.value, showSuccessToast = false)
+            } else {
+                viewModelScope.launch(Dispatchers.IO) {
+                    runCatching { backfillRunner.runForCompletedNight(force = false) }
+                    runCatching { uploader.flushPendingSessions() }
+                }
+            }
         } else if (_isSignedIn.value && _userProfile.value == null && !_authLoading.value) {
             syncBackendSession()
         }
@@ -710,6 +718,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isLoadingAnalytics.value = true
             _analyticsBlockedReason.value = null
             try {
+                if (target == null) {
+                    // Reconcile any newly completed night & flush local Room sessions before fetching stats
+                    withContext(Dispatchers.IO) {
+                        runCatching { backfillRunner.runForCompletedNight(force = false) }
+                        runCatching { uploader.flushPendingSessions() }
+                    }
+                }
                 val summary = if (target == null) {
                     apiClient.getAnalyticsSummary(days)
                 } else {

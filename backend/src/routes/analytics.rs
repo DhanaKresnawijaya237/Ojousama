@@ -1,16 +1,17 @@
 use crate::auth::AuthUser;
 use crate::error::AppError;
-use crate::finalizer::finalize_night_for_user;
+use crate::finalizer::{count_unlock_bursts, finalize_night_for_user, merge_spans_duration_sec};
 use crate::models::{
     mask_app_label, AnalyticsSummaryResponse, CulpritAppDto, HeatmapDayDto, NightDetailResponse,
-    NightNudgeDto, NightSessionDto, NightlySummaryDto, UserRow,
+    NightNudgeDto, NightSessionDto, NightlySummaryDto, TonightLiveDto, UserRow,
 };
-use crate::schedule::{latest_completed_night_date, BedtimeSchedule};
+use crate::schedule::{is_in_bedtime, latest_completed_night_date, night_date_for, BedtimeSchedule};
 use crate::state::AppState;
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::Deserialize;
+use std::collections::HashMap;
 use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
@@ -248,6 +249,53 @@ async fn build_analytics_summary(
         })
         .collect();
 
+    let tonight = if is_in_bedtime(now, &sched) {
+        let tonight_date = night_date_for(now, &sched);
+        let live_sessions = sqlx::query_as::<_, SessionDetailRow>(
+            "SELECT id, app_package, app_label, started_at, ended_at, duration_sec, during_bedtime, source
+             FROM usage_sessions
+             WHERE user_id = $1 AND night_date = $2 AND during_bedtime = TRUE
+             ORDER BY started_at ASC",
+        )
+        .bind(user.id)
+        .bind(tonight_date)
+        .fetch_all(&state.db)
+        .await?;
+
+        let spans: Vec<(DateTime<Utc>, DateTime<Utc>)> = live_sessions
+            .iter()
+            .map(|s| (s.started_at, s.ended_at))
+            .collect();
+        let total_bedtime_usage_sec = merge_spans_duration_sec(&spans);
+        let unlock_count = count_unlock_bursts(&spans);
+
+        let mut app_totals: HashMap<String, i64> = HashMap::new();
+        for s in &live_sessions {
+            let label = mask_app_label(
+                Some(s.app_package.as_str()),
+                Some(s.app_label.as_str()),
+                &user.private_packages,
+            )
+            .unwrap_or_else(|| s.app_label.clone());
+            *app_totals.entry(label).or_insert(0) += i64::from(s.duration_sec);
+        }
+        let top_app_label = app_totals
+            .into_iter()
+            .max_by_key(|(_, dur)| *dur)
+            .map(|(label, _)| label);
+        let grace_sec = user.grace_minutes.max(0) * 60;
+
+        Some(TonightLiveDto {
+            night_date: tonight_date.format("%Y-%m-%d").to_string(),
+            total_bedtime_usage_sec,
+            unlock_count,
+            top_app_label,
+            grace_exceeded: total_bedtime_usage_sec > grace_sec,
+        })
+    } else {
+        None
+    };
+
     Ok(AnalyticsSummaryResponse {
         current_streak,
         longest_streak,
@@ -259,6 +307,7 @@ async fn build_analytics_summary(
         heatmap,
         nights,
         top_culprit_apps,
+        tonight,
     })
 }
 

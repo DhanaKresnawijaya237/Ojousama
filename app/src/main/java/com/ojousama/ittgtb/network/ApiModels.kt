@@ -189,6 +189,15 @@ data class CulpritAppDto(
 )
 
 @Serializable
+data class TonightLiveDto(
+    @SerialName("night_date") val nightDate: String,
+    @SerialName("total_bedtime_usage_sec") val totalBedtimeUsageSec: Int,
+    @SerialName("unlock_count") val unlockCount: Int,
+    @SerialName("top_app_label") val topAppLabel: String? = null,
+    @SerialName("grace_exceeded") val graceExceeded: Boolean = false,
+)
+
+@Serializable
 data class AnalyticsSummaryResponse(
     @SerialName("current_streak") val currentStreak: Int,
     @SerialName("longest_streak") val longestStreak: Int,
@@ -200,6 +209,7 @@ data class AnalyticsSummaryResponse(
     val heatmap: List<HeatmapDayDto> = emptyList(),
     val nights: List<NightlySummaryDto> = emptyList(),
     @SerialName("top_culprit_apps") val topCulpritApps: List<CulpritAppDto> = emptyList(),
+    val tonight: TonightLiveDto? = null,
 )
 
 @Serializable

@@ -207,7 +207,7 @@ class BedtimeTrackerService : LifecycleService() {
         pollingJob?.cancel()
         pollingJob = null
 
-        flushActiveSession(now)
+        flushActiveSession(now, flushAfter = true)
         candidatePackage = null
         candidateFirstSeenMs = 0L
 
@@ -389,7 +389,7 @@ class BedtimeTrackerService : LifecycleService() {
         val elapsedSinceFirstSeen = now - candidateFirstSeenMs
         if (elapsedSinceFirstSeen >= DEBOUNCE_MS) {
             // Promote candidate to active foreground app
-            flushActiveSession(candidateFirstSeenMs)
+            flushActiveSession(candidateFirstSeenMs, flushAfter = true)
 
             activeRawPackage = recentPackage
             activeResolved = resolved
@@ -444,7 +444,7 @@ class BedtimeTrackerService : LifecycleService() {
     }
 
     /** Writes completed interval for the current active app to Room and resets active tracking. */
-    private fun flushActiveSession(endMs: Long) {
+    private fun flushActiveSession(endMs: Long, flushAfter: Boolean = false) {
         val resolved = activeResolved ?: return
         val startMs = activeStartedAtMs
         activeRawPackage = null
@@ -452,7 +452,7 @@ class BedtimeTrackerService : LifecycleService() {
         activeStartedAtMs = 0L
 
         if (endMs - startMs < MIN_RECORDED_SESSION_MS) return
-        persistSessionAsync(resolved, startMs, endMs)
+        persistSessionAsync(resolved, startMs, endMs, flushAfter = flushAfter)
     }
 
     /** Flushes elapsed slice during long continuous sessions while keeping active session open. */
@@ -461,10 +461,15 @@ class BedtimeTrackerService : LifecycleService() {
         val startMs = activeStartedAtMs
         if (nowMs - startMs < MIN_RECORDED_SESSION_MS) return
         activeStartedAtMs = nowMs
-        persistSessionAsync(resolved, startMs, nowMs)
+        persistSessionAsync(resolved, startMs, nowMs, flushAfter = true)
     }
 
-    private fun persistSessionAsync(resolved: ResolvedApp, startMs: Long, endMs: Long) {
+    private fun persistSessionAsync(
+        resolved: ResolvedApp,
+        startMs: Long,
+        endMs: Long,
+        flushAfter: Boolean = false,
+    ) {
         val schedule = prefs.getSchedule()
         val segments = NightDateCalculator.splitInterval(
             startedAtMs = startMs,
@@ -492,6 +497,9 @@ class BedtimeTrackerService : LifecycleService() {
             }
             if (entities.isNotEmpty()) {
                 db.usageSessionDao().insertAllIgnore(entities)
+                if (flushAfter) {
+                    uploader.flushPendingSessions()
+                }
             }
         }
     }

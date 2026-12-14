@@ -258,6 +258,15 @@ pub struct CulpritAppDto {
 }
 
 #[derive(Debug, Serialize)]
+pub struct TonightLiveDto {
+    pub night_date: String,
+    pub total_bedtime_usage_sec: i32,
+    pub unlock_count: i32,
+    pub top_app_label: Option<String>,
+    pub grace_exceeded: bool,
+}
+
+#[derive(Debug, Serialize)]
 pub struct AnalyticsSummaryResponse {
     pub current_streak: i32,
     pub longest_streak: i32,
@@ -269,6 +278,7 @@ pub struct AnalyticsSummaryResponse {
     pub heatmap: Vec<HeatmapDayDto>,
     pub nights: Vec<NightlySummaryDto>,
     pub top_culprit_apps: Vec<CulpritAppDto>,
+    pub tonight: Option<TonightLiveDto>,
 }
 
 #[derive(Debug, Serialize)]

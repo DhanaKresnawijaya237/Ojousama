@@ -169,6 +169,12 @@ data class HeatmapDayDto(
 )
 
 @Serializable
+data class ActiveSpanDto(
+    @SerialName("started_at") val startedAt: String,
+    @SerialName("ended_at") val endedAt: String,
+)
+
+@Serializable
 data class NightlySummaryDto(
     @SerialName("night_date") val nightDate: String,
     @SerialName("bedtime_target_start") val bedtimeTargetStart: String,
@@ -179,6 +185,16 @@ data class NightlySummaryDto(
     @SerialName("top_app_label") val topAppLabel: String? = null,
     val outcome: String,
     @SerialName("streak_after_night") val streakAfterNight: Int,
+    @SerialName("active_spans") val activeSpans: List<ActiveSpanDto> = emptyList(),
+)
+
+@Serializable
+data class ClearAnalyticsResponse(
+    @SerialName("deleted_sessions") val deletedSessions: Long = 0L,
+    @SerialName("deleted_summaries") val deletedSummaries: Long = 0L,
+    @SerialName("deleted_nudges") val deletedNudges: Long = 0L,
+    @SerialName("current_streak") val currentStreak: Int = 0,
+    @SerialName("longest_streak") val longestStreak: Int = 0,
 )
 
 @Serializable

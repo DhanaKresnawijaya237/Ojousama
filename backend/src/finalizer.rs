@@ -27,20 +27,19 @@ struct NightOutcomeRow {
     streak_after_night: i32,
 }
 
-/// Merges overlapping `[started_at, ended_at]` spans into their union duration in seconds
-/// so live polling + morning `UsageStatsManager` backfill can never double-count bedtime usage (spec §5.5 & §8.2).
-pub fn merge_spans_duration_sec(spans: &[(DateTime<Utc>, DateTime<Utc>)]) -> i32 {
+/// Merges overlapping `[started_at, ended_at]` spans into sorted disjoint spans.
+pub fn merge_spans(spans: &[(DateTime<Utc>, DateTime<Utc>)]) -> Vec<(DateTime<Utc>, DateTime<Utc>)> {
     let mut valid: Vec<(DateTime<Utc>, DateTime<Utc>)> = spans
         .iter()
         .copied()
         .filter(|(s, e)| e > s)
         .collect();
     if valid.is_empty() {
-        return 0;
+        return Vec::new();
     }
     valid.sort_by_key(|(s, _)| *s);
 
-    let mut total_ms: i64 = 0;
+    let mut merged = Vec::with_capacity(valid.len());
     let mut cur_s = valid[0].0;
     let mut cur_e = valid[0].1;
 
@@ -50,12 +49,22 @@ pub fn merge_spans_duration_sec(spans: &[(DateTime<Utc>, DateTime<Utc>)]) -> i32
                 cur_e = e;
             }
         } else {
-            total_ms += (cur_e - cur_s).num_milliseconds();
+            merged.push((cur_s, cur_e));
             cur_s = s;
             cur_e = e;
         }
     }
-    total_ms += (cur_e - cur_s).num_milliseconds();
+    merged.push((cur_s, cur_e));
+    merged
+}
+
+/// Merges overlapping `[started_at, ended_at]` spans into their union duration in seconds
+/// so live polling + morning `UsageStatsManager` backfill can never double-count bedtime usage (spec §5.5 & §8.2).
+pub fn merge_spans_duration_sec(spans: &[(DateTime<Utc>, DateTime<Utc>)]) -> i32 {
+    let total_ms: i64 = merge_spans(spans)
+        .into_iter()
+        .map(|(s, e)| (e - s).num_milliseconds())
+        .sum();
     (total_ms / 1000).max(0) as i32
 }
 

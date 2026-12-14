@@ -39,6 +39,7 @@ import com.ojousama.ittgtb.ui.components.NightBackground
 import com.ojousama.ittgtb.ui.screens.AddFriendSheet
 import com.ojousama.ittgtb.ui.screens.AnalyticsScreen
 import com.ojousama.ittgtb.ui.screens.AuthScreen
+import com.ojousama.ittgtb.ui.screens.ClearDataSheet
 import com.ojousama.ittgtb.ui.screens.ConfirmActionSheet
 import com.ojousama.ittgtb.ui.screens.FriendsDashboardScreen
 import com.ojousama.ittgtb.ui.screens.LocalMonitorSheet
@@ -57,6 +58,7 @@ private sealed interface ActiveSheet {
     data object PrivateApps : ActiveSheet
     data object ConfirmSignOut : ActiveSheet
     data object UpgradeGuest : ActiveSheet
+    data object ClearData : ActiveSheet
     data class ConfirmRemoveFriend(val friendshipId: String, val username: String) : ActiveSheet
 }
 
@@ -227,6 +229,7 @@ private fun OjousamaRoot(
                         onSelectDays = { days -> viewModel.loadAnalytics(days) },
                         onRefresh = { viewModel.loadAnalytics(showSuccessToast = true) },
                         onSelectNight = { nightDate -> viewModel.loadNightDetail(nightDate) },
+                        onOpenClearData = { activeSheet = ActiveSheet.ClearData },
                     )
 
                     2 -> ProfileSettingsScreen(
@@ -382,6 +385,16 @@ private fun OjousamaRoot(
                     },
                     onUpgradeWithGoogle = {
                         viewModel.upgradeGuestWithGoogle(activityContext) {
+                            activeSheet = null
+                        }
+                    },
+                    onDismiss = { activeSheet = null },
+                )
+
+                ActiveSheet.ClearData -> ClearDataSheet(
+                    isLoading = isLoadingAnalytics,
+                    onConfirmClear = { fromDate, toDate ->
+                        viewModel.clearAnalyticsRange(fromDate, toDate) {
                             activeSheet = null
                         }
                     },

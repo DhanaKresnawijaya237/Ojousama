@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,17 +27,23 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -98,7 +107,9 @@ import com.ojousama.ittgtb.ui.theme.Slate400
 import com.ojousama.ittgtb.ui.theme.Slate500
 import kotlinx.coroutines.delay
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 // =========================================================================
@@ -1048,6 +1059,49 @@ fun NightDetailSheet(
                 )
             } else {
                 if (detail.sessions.isNotEmpty()) {
+                    // Build deterministic distinct colors for each app in this night's sessions
+                    val appPalette = remember {
+                        listOf(
+                            Color(0xFFFB7185), // Rose/Coral
+                            Color(0xFF38BDF8), // Sky Cyan
+                            Color(0xFF34D399), // Mint Emerald
+                            Color(0xFFFBBF24), // Amber Gold
+                            Color(0xFFA78BFA), // Lavender Violet
+                            Color(0xFFF472B6), // Pink
+                            Color(0xFF2DD4BF), // Teal
+                            Color(0xFFFB923C), // Orange
+                            Color(0xFFA3E635), // Lime
+                            Color(0xFF818CF8), // Indigo
+                        )
+                    }
+                    val appTotalsOrdered = remember(detail.sessions) {
+                        detail.sessions
+                            .groupBy { it.appLabel }
+                            .map { (label, list) -> label to list.sumOf { it.durationSec.toLong() } }
+                            .sortedByDescending { it.second }
+                    }
+                    val appColorMap = remember(appTotalsOrdered) {
+                        appTotalsOrdered.mapIndexed { idx, (label, _) ->
+                            label to appPalette[idx % appPalette.size]
+                        }.toMap()
+                    }
+
+                    // Color-coded App Sessions Timeline Bar
+                    val sessionStartMs = remember(detail.sessions, winStart) {
+                        val earliest = detail.sessions.mapNotNull { parseIsoEpochSheet(it.startedAt) }.minOrNull()
+                        when {
+                            winStart != null && earliest != null -> minOf(winStart, earliest)
+                            else -> winStart ?: earliest
+                        }
+                    }
+                    val sessionEndMs = remember(detail.sessions, winEnd) {
+                        val latest = detail.sessions.mapNotNull { parseIsoEpochSheet(it.endedAt) }.maxOrNull()
+                        when {
+                            winEnd != null && latest != null -> maxOf(winEnd, latest)
+                            else -> winEnd ?: latest
+                        }
+                    }
+
                     Text(
                         text = "SESSIONS",
                         color = Slate400,
@@ -1055,10 +1109,110 @@ fun NightDetailSheet(
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = 0.7.sp,
                     )
+
+                    if (sessionStartMs != null && sessionEndMs != null && sessionEndMs > sessionStartMs) {
+                        val appAxisStart = timeFmt.format(Instant.ofEpochMilli(sessionStartMs))
+                        val appAxisEnd = timeFmt.format(Instant.ofEpochMilli(sessionEndMs))
+                        val spanTotalMs = (sessionEndMs - sessionStartMs).toFloat()
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Obsidian950)
+                                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(16.dp))
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(appAxisStart, color = Slate400, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                Text("App Sessions Timeline", color = Moon300, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                Text(appAxisEnd, color = Slate400, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(26.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Obsidian850)
+                                    .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(8.dp)),
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    detail.sessions.forEach { s ->
+                                        val sMs = parseIsoEpochSheet(s.startedAt) ?: return@forEach
+                                        val eMs = parseIsoEpochSheet(s.endedAt) ?: return@forEach
+                                        val left = ((sMs - sessionStartMs) / spanTotalMs).coerceIn(0f, 1f) * size.width
+                                        val right = ((eMs - sessionStartMs) / spanTotalMs).coerceIn(0f, 1f) * size.width
+                                        val appColor = appColorMap[s.appLabel] ?: Coral400
+                                        drawRect(
+                                            color = appColor.copy(alpha = 0.90f),
+                                            topLeft = Offset(left, 0f),
+                                            size = Size((right - left).coerceAtLeast(3.dp.toPx()), size.height),
+                                        )
+                                    }
+                                    // Subtle bedtime start/end markers if sessions extend outside bedtime
+                                    val dash = PathEffect.dashPathEffect(floatArrayOf(4f, 4f))
+                                    if (winStart != null && winStart > sessionStartMs && winStart < sessionEndMs) {
+                                        val x = ((winStart - sessionStartMs) / spanTotalMs).coerceIn(0f, 1f) * size.width
+                                        drawLine(
+                                            color = Color.White.copy(alpha = 0.55f),
+                                            start = Offset(x, 0f),
+                                            end = Offset(x, size.height),
+                                            strokeWidth = 1.dp.toPx(),
+                                            pathEffect = dash,
+                                        )
+                                    }
+                                    if (winEnd != null && winEnd > sessionStartMs && winEnd < sessionEndMs) {
+                                        val x = ((winEnd - sessionStartMs) / spanTotalMs).coerceIn(0f, 1f) * size.width
+                                        drawLine(
+                                            color = Color.White.copy(alpha = 0.55f),
+                                            start = Offset(x, 0f),
+                                            end = Offset(x, size.height),
+                                            strokeWidth = 1.dp.toPx(),
+                                            pathEffect = dash,
+                                        )
+                                    }
+                                }
+                            }
+
+                            @OptIn(ExperimentalLayoutApi::class)
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                appTotalsOrdered.forEach { (label, durSec) ->
+                                    val c = appColorMap[label] ?: Coral400
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(c),
+                                        )
+                                        Text(
+                                            text = "$label (${formatCompactMin(durSec)})",
+                                            color = Slate300,
+                                            fontSize = 10.sp,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        detail.sessions.take(15).forEach { s ->
+                        detail.sessions.take(25).forEach { s ->
                             val sStr = parseIsoEpochSheet(s.startedAt)?.let { timeFmt.format(Instant.ofEpochMilli(it)) } ?: ""
                             val eStr = parseIsoEpochSheet(s.endedAt)?.let { timeFmt.format(Instant.ofEpochMilli(it)) } ?: ""
+                            val appColor = appColorMap[s.appLabel] ?: Coral400
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1074,6 +1228,12 @@ fun NightDetailSheet(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(appColor),
+                                        )
                                         Text(s.appLabel, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                                         SmallTag(s.source.uppercase(), Obsidian800, Slate400)
                                     }
@@ -1334,6 +1494,254 @@ private fun SmallTag(text: String, bg: Color, textColor: Color) {
             fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
         )
+    }
+}
+
+// =========================================================================
+// 9. CLEAR ANALYTICS DATA BY DATE / DATE RANGE SHEET
+// =========================================================================
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ClearDataSheet(
+    isLoading: Boolean,
+    onConfirmClear: (fromDate: String, toDate: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val today = remember { LocalDate.now() }
+    var isRangeMode by remember { mutableStateOf(false) }
+    var fromDate by remember { mutableStateOf(today) }
+    var toDate by remember { mutableStateOf(today) }
+    var pickingTarget by remember { mutableStateOf<String?>(null) } // "from" | "to"
+
+    val effectiveFrom = if (isRangeMode && fromDate.isAfter(toDate)) toDate else fromDate
+    val effectiveTo = if (!isRangeMode) effectiveFrom else if (fromDate.isAfter(toDate)) fromDate else toDate
+
+    OjousamaBottomSheet(onDismiss = onDismiss) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            SheetHeader(
+                title = "Clear Sleep Data",
+                subtitle = "Delete sessions, nightly summaries & streaks for selected dates",
+                onClose = onDismiss,
+            )
+
+            // Mode toggle: Single Date | Date Range
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Obsidian950)
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                    .padding(3.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(if (!isRangeMode) Moon500.copy(alpha = 0.25f) else Color.Transparent)
+                        .clickable { isRangeMode = false }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Single Date",
+                        color = if (!isRangeMode) Moon300 else Slate400,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(if (isRangeMode) Moon500.copy(alpha = 0.25f) else Color.Transparent)
+                        .clickable { isRangeMode = true }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Date Range",
+                        color = if (isRangeMode) Moon300 else Slate400,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+
+            // Quick presets
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val presets = listOf(
+                    "Yesterday" to (today.minusDays(1) to today.minusDays(1)),
+                    "Last 7d" to (today.minusDays(6) to today),
+                    "Last 30d" to (today.minusDays(29) to today),
+                )
+                presets.forEach { (label, range) ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Obsidian850)
+                            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+                            .clickable {
+                                fromDate = range.first
+                                toDate = range.second
+                                isRangeMode = range.first != range.second
+                            }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(label, color = Slate300, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+
+            // Date selector cards
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                DatePickerFieldCard(
+                    label = if (isRangeMode) "FROM DATE" else "DATE",
+                    dateText = effectiveFrom.toString(),
+                    onClick = { pickingTarget = "from" },
+                    modifier = Modifier.weight(1f),
+                )
+                if (isRangeMode) {
+                    DatePickerFieldCard(
+                        label = "TO DATE",
+                        dateText = effectiveTo.toString(),
+                        onClick = { pickingTarget = "to" },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            Text(
+                text = if (effectiveFrom == effectiveTo) {
+                    "This will permanently remove all sessions, summaries, and nudges for $effectiveFrom and recalculate your streak."
+                } else {
+                    "This will permanently remove all sessions, summaries, and nudges from $effectiveFrom through $effectiveTo and recalculate your streak."
+                },
+                color = Slate400,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Obsidian800)
+                        .clickable(enabled = !isLoading, onClick = onDismiss)
+                        .padding(vertical = 11.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("Cancel", color = Slate200, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (isLoading) Coral500.copy(alpha = 0.5f) else Coral500)
+                        .clickable(enabled = !isLoading) {
+                            onConfirmClear(effectiveFrom.toString(), effectiveTo.toString())
+                        }
+                        .padding(vertical = 11.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (isLoading) "Clearing…" else "Clear Data",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+    }
+
+    pickingTarget?.let { target ->
+        val initialDate = if (target == "from") fromDate else toDate
+        val initialMillis = initialDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { pickingTarget = null },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pickerState.selectedDateMillis?.let { millis ->
+                            val picked = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                            if (target == "from") {
+                                fromDate = picked
+                                if (!isRangeMode) toDate = picked
+                            } else {
+                                toDate = picked
+                            }
+                        }
+                        pickingTarget = null
+                    },
+                ) {
+                    Text("OK", color = Moon300)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pickingTarget = null }) {
+                    Text("Cancel", color = Slate400)
+                }
+            },
+        ) {
+            DatePicker(state = pickerState)
+        }
+    }
+}
+
+@Composable
+private fun DatePickerFieldCard(
+    label: String,
+    dateText: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Obsidian950)
+            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = label,
+            color = Slate500,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.6.sp,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CalendarMonth,
+                contentDescription = null,
+                tint = Moon300,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = dateText,
+                color = Color.White,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
     }
 }
 

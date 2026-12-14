@@ -31,6 +31,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -39,7 +42,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,6 +88,9 @@ import com.ojousama.ittgtb.ui.theme.Slate400
 import com.ojousama.ittgtb.ui.theme.Slate500
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -97,6 +105,7 @@ fun AnalyticsScreen(
     onSelectDays: (Int) -> Unit,
     onRefresh: () -> Unit,
     onSelectNight: (String) -> Unit,
+    onOpenClearData: () -> Unit = {},
 ) {
     LaunchedEffect(selectedTarget) {
         if (summary == null && blockedReason == null) onRefresh()
@@ -148,6 +157,25 @@ fun AnalyticsScreen(
                     ) {
                         DaysTogglePill("7D", selectedDays == 7) { onSelectDays(7) }
                         DaysTogglePill("30D", selectedDays == 30) { onSelectDays(30) }
+                    }
+
+                    if (selectedTarget == null) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(Obsidian850)
+                                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(11.dp))
+                                .clickable(enabled = !isLoading, onClick = onOpenClearData),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Clear date range data",
+                                tint = Slate300,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
                     }
 
                     val spin = rememberInfiniteTransition(label = "statsSpin")
@@ -590,6 +618,10 @@ private fun StreakHeatmapCard(
     }
     val weeks = remember(days91) { days91.chunked(7) }
 
+    var showCalendar by remember { mutableStateOf(false) }
+    var visibleMonth by remember { mutableStateOf(YearMonth.from(today)) }
+    val monthFormatter = remember { DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault()) }
+
     NightCard(
         cornerRadius = 24.dp,
         modifier = Modifier.fillMaxWidth(),
@@ -604,45 +636,207 @@ private fun StreakHeatmapCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "90-Day Bedtime Heatmap",
+                    text = if (showCalendar) "Sleep Calendar" else "90-Day Heatmap",
                     color = Color.White,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HeatmapLegendDot("Pass", Mint400)
-                    HeatmapLegendDot("Fail", Coral400)
-                    HeatmapLegendDot("Unver.", Amber400)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Obsidian900)
+                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+                        .padding(2.dp),
+                ) {
+                    DaysTogglePill("Heatmap", !showCalendar) { showCalendar = false }
+                    DaysTogglePill("Calendar", showCalendar) { showCalendar = true }
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                weeks.forEach { week ->
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        week.forEach { date ->
-                            val key = date.toString()
-                            val outcome = byDate[key]?.outcome
-                            val color = when (outcome) {
-                                "passed" -> Mint400.copy(alpha = 0.85f)
-                                "failed" -> Coral400.copy(alpha = 0.88f)
-                                "unverified" -> Amber400.copy(alpha = 0.78f)
-                                else -> Obsidian800.copy(alpha = 0.90f)
+            if (!showCalendar) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    weeks.forEach { week ->
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            week.forEach { date ->
+                                val key = date.toString()
+                                val outcome = byDate[key]?.outcome
+                                val color = when (outcome) {
+                                    "passed" -> Mint400.copy(alpha = 0.85f)
+                                    "failed" -> Coral400.copy(alpha = 0.88f)
+                                    "unverified" -> Amber400.copy(alpha = 0.78f)
+                                    else -> Obsidian800.copy(alpha = 0.90f)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(color)
+                                        .clickable { onSelectNight(key) },
+                                )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(color)
-                                    .clickable { onSelectNight(key) },
+                        }
+                    }
+                }
+            } else {
+                // Month navigation bar
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Obsidian850)
+                            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
+                            .clickable { visibleMonth = visibleMonth.minusMonths(1) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronLeft,
+                            contentDescription = "Previous month",
+                            tint = Slate300,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+
+                    Text(
+                        text = visibleMonth.format(monthFormatter),
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+
+                    val canGoNext = visibleMonth.isBefore(YearMonth.from(today))
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Obsidian850.copy(alpha = if (canGoNext) 1f else 0.45f))
+                            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
+                            .clickable(enabled = canGoNext) { visibleMonth = visibleMonth.plusMonths(1) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = "Next month",
+                            tint = if (canGoNext) Slate300 else Slate500,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+
+                // Weekday headers (Mon..Sun)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun").forEach { wd ->
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = wd,
+                                color = Slate500,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Medium,
                             )
                         }
                     }
                 }
+
+                // Calendar grid cells
+                val firstOfMonth = visibleMonth.atDay(1)
+                val leadingBlanks = firstOfMonth.dayOfWeek.value - 1 // Monday = 1 -> 0 blanks
+                val daysInMonth = visibleMonth.lengthOfMonth()
+                val totalCells = leadingBlanks + daysInMonth
+                val rowCount = (totalCells + 6) / 7
+
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    for (r in 0 until rowCount) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            for (c in 0 until 7) {
+                                val cellIndex = r * 7 + c
+                                val dayNum = cellIndex - leadingBlanks + 1
+                                if (dayNum in 1..daysInMonth) {
+                                    val date = visibleMonth.atDay(dayNum)
+                                    val key = date.toString()
+                                    val dayData = byDate[key]
+                                    val isToday = date == today
+                                    val isFuture = date.isAfter(today)
+                                    val cellBg = when (dayData?.outcome) {
+                                        "passed" -> Mint400.copy(alpha = 0.22f)
+                                        "failed" -> Coral400.copy(alpha = 0.24f)
+                                        "unverified" -> Amber400.copy(alpha = 0.20f)
+                                        else -> Obsidian850.copy(alpha = if (isFuture) 0.35f else 0.78f)
+                                    }
+                                    val cellBorder = when {
+                                        isToday -> Moon400.copy(alpha = 0.85f)
+                                        dayData?.outcome == "passed" -> Mint400.copy(alpha = 0.45f)
+                                        dayData?.outcome == "failed" -> Coral400.copy(alpha = 0.50f)
+                                        dayData?.outcome == "unverified" -> Amber400.copy(alpha = 0.45f)
+                                        else -> Color.White.copy(alpha = 0.05f)
+                                    }
+                                    val textColor = when {
+                                        isFuture -> Slate500.copy(alpha = 0.5f)
+                                        dayData != null -> Color.White
+                                        else -> Slate300
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(40.dp)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(cellBg)
+                                            .border(1.dp, cellBorder, RoundedCornerShape(9.dp))
+                                            .clickable(enabled = !isFuture) { onSelectNight(key) },
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center,
+                                    ) {
+                                        Text(
+                                            text = dayNum.toString(),
+                                            color = textColor,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (isToday || dayData != null) FontWeight.SemiBold else FontWeight.Normal,
+                                            fontFamily = FontFamily.Monospace,
+                                        )
+                                        if (dayData != null) {
+                                            val mins = (dayData.totalBedtimeUsageSec / 60.0).roundToInt()
+                                            Text(
+                                                text = if (mins == 0) "✓" else "${mins}m",
+                                                color = when (dayData.outcome) {
+                                                    "passed" -> Mint400
+                                                    "failed" -> Coral400
+                                                    else -> Amber400
+                                                },
+                                                fontSize = 8.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f).height(40.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                HeatmapLegendDot("Pass", Mint400)
+                HeatmapLegendDot("Fail", Coral400)
+                HeatmapLegendDot("Unverified", Amber400)
             }
         }
     }
@@ -934,11 +1128,12 @@ private fun SleepCoreTimelineCard(
     }
 
     val byDate = remember(nights) { nights.associateBy { it.nightDate } }
-    val slotDates = remember(selectedDays, nights) {
+    val rowCount = if (selectedDays <= 7) 7 else 14
+    val slotDates = remember(rowCount, nights) {
         val endDate = nights
             .mapNotNull { runCatching { LocalDate.parse(it.nightDate) }.getOrNull() }
             .maxOrNull() ?: LocalDate.now().minusDays(1)
-        (0 until selectedDays).map { i -> endDate.minusDays((selectedDays - 1 - i).toLong()) }
+        (0 until rowCount).map { i -> endDate.minusDays(i.toLong()) }
     }
 
     NightCard(
@@ -947,7 +1142,7 @@ private fun SleepCoreTimelineCard(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -980,221 +1175,151 @@ private fun SleepCoreTimelineCard(
                 )
             }
 
-            val chartHeight = 168.dp
-            Row(modifier = Modifier.fillMaxWidth()) {
-                // Left Y-axis time labels (bedtimeStart -> coreStart -> coreEnd -> bedtimeEnd)
-                Box(
-                    modifier = Modifier
-                        .width(40.dp)
-                        .height(chartHeight)
-                        .padding(end = 6.dp),
-                ) {
-                    Text(
-                        text = bedtimeStart,
-                        color = Slate500,
-                        fontSize = 9.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.align(Alignment.TopEnd),
-                    )
-                    if (effectiveEdgeMin > 0) {
-                        val coreStartY = (chartHeight * edgeFrac - 6.dp).coerceIn(12.dp, chartHeight / 2 - 8.dp)
-                        val coreEndY = (chartHeight * (1f - edgeFrac) - 6.dp).coerceIn(chartHeight / 2 + 2.dp, chartHeight - 24.dp)
-                        Text(
-                            text = coreStartLabel,
-                            color = Champagne400,
-                            fontSize = 9.sp,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(y = coreStartY),
-                        )
-                        Text(
-                            text = coreEndLabel,
-                            color = Champagne400,
-                            fontSize = 9.sp,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(y = coreEndY),
-                        )
-                    }
-                    Text(
-                        text = bedtimeEnd,
-                        color = Slate500,
-                        fontSize = 9.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.align(Alignment.BottomEnd),
-                    )
+            // Horizontal X-axis time header: bedtimeStart | coreStart ... coreEnd | bedtimeEnd
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 44.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(bedtimeStart, color = Slate500, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                if (effectiveEdgeMin > 0) {
+                    Text(coreStartLabel, color = Champagne400, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                    Text(coreEndLabel, color = Champagne400, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
                 }
+                Text(bedtimeEnd, color = Slate500, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+            }
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Box(
+            // Horizontal rows (one per night, most recent at top)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                slotDates.forEach { date ->
+                    val key = date.toString()
+                    val night = byDate[key]
+                    val dateColor = when (night?.outcome) {
+                        "passed" -> Mint400
+                        "failed" -> Coral400
+                        "unverified" -> Amber400
+                        else -> Slate500
+                    }
+
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(chartHeight)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Obsidian900.copy(alpha = 0.65f))
-                            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(12.dp)),
+                            .let { mod ->
+                                if (night != null) mod.clickable { onSelectNight(key) } else mod
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        // Shaded buffer bands + strict sleep core zone + dashed buffer lines
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val topBandH = size.height * edgeFrac
-                            val bottomBandY = size.height * (1f - edgeFrac)
-                            val coreH = (bottomBandY - topBandH).coerceAtLeast(0f)
+                        Text(
+                            text = "%02d/%02d".format(date.monthValue, date.dayOfMonth),
+                            color = dateColor,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = if (night != null) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier.width(36.dp),
+                        )
 
-                            if (effectiveEdgeMin > 0) {
-                                // Wind-down edge buffer (top)
-                                drawRect(
-                                    color = Champagne400.copy(alpha = 0.13f),
-                                    topLeft = Offset(0f, 0f),
-                                    size = Size(size.width, topBandH),
-                                )
-                                // Early-wake edge buffer (bottom)
-                                drawRect(
-                                    color = Champagne400.copy(alpha = 0.13f),
-                                    topLeft = Offset(0f, bottomBandY),
-                                    size = Size(size.width, size.height - bottomBandY),
-                                )
-                            }
-
-                            // Strict sleep core zone (middle)
-                            drawRect(
-                                color = Moon500.copy(alpha = 0.12f),
-                                topLeft = Offset(0f, topBandH),
-                                size = Size(size.width, coreH),
-                            )
-
-                            if (effectiveEdgeMin > 0) {
-                                val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
-                                drawLine(
-                                    color = Champagne400.copy(alpha = 0.65f),
-                                    start = Offset(0f, topBandH),
-                                    end = Offset(size.width, topBandH),
-                                    strokeWidth = 1.dp.toPx(),
-                                    pathEffect = dash,
-                                )
-                                drawLine(
-                                    color = Champagne400.copy(alpha = 0.65f),
-                                    start = Offset(0f, bottomBandY),
-                                    end = Offset(size.width, bottomBandY),
-                                    strokeWidth = 1.dp.toPx(),
-                                    pathEffect = dash,
-                                )
-                            }
-                        }
-
-                        // Per-night sleep-core bars & last-active markers
-                        Row(
+                        Box(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = if (selectedDays <= 7) 8.dp else 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(if (selectedDays <= 7) 6.dp else 2.dp),
+                                .weight(1f)
+                                .height(18.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Obsidian900.copy(alpha = 0.75f))
+                                .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(6.dp)),
                         ) {
-                            slotDates.forEach { date ->
-                                val key = date.toString()
-                                val night = byDate[key]
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .let { mod ->
-                                            if (night != null) mod.clickable { onSelectNight(key) } else mod
-                                        },
-                                ) {
-                                    if (night != null) {
-                                        val startMs = parseIsoEpoch(night.bedtimeTargetStart)
-                                        val endMs = parseIsoEpoch(night.bedtimeTargetEnd)
-                                        val lastMs = parseIsoEpoch(night.lastActiveAt)
-                                        val sleepStartFrac = if (startMs != null && endMs != null && endMs > startMs) {
-                                            val activeMs = lastMs ?: startMs
-                                            ((activeMs - startMs).toFloat() / (endMs - startMs).toFloat()).coerceIn(0f, 0.94f)
-                                        } else {
-                                            0f
-                                        }
-                                        val pillColor = when (night.outcome) {
-                                            "passed" -> Mint400
-                                            "failed" -> Coral400
-                                            else -> Amber400
-                                        }
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val leftBufW = size.width * edgeFrac
+                                val rightBufX = size.width * (1f - edgeFrac)
+                                val coreW = (rightBufX - leftBufW).coerceAtLeast(0f)
 
-                                        Canvas(modifier = Modifier.fillMaxSize()) {
-                                            val barW = (size.width * if (selectedDays <= 7) 0.56f else 0.78f).coerceAtLeast(3.dp.toPx())
-                                            val barX = (size.width - barW) / 2f
-                                            val startY = size.height * sleepStartFrac
-                                            val barH = (size.height - startY).coerceAtLeast(6.dp.toPx())
+                                // Shaded wind-down & early-wake buffer zones
+                                if (effectiveEdgeMin > 0) {
+                                    drawRect(
+                                        color = Champagne400.copy(alpha = 0.14f),
+                                        topLeft = Offset(0f, 0f),
+                                        size = Size(leftBufW, size.height),
+                                    )
+                                    drawRect(
+                                        color = Champagne400.copy(alpha = 0.14f),
+                                        topLeft = Offset(rightBufX, 0f),
+                                        size = Size(size.width - rightBufX, size.height),
+                                    )
+                                }
 
-                                            // Sleep span bar (from last phone activity down to wake time)
-                                            drawRoundRect(
-                                                color = pillColor.copy(alpha = 0.72f),
-                                                topLeft = Offset(barX, startY),
-                                                size = Size(barW, barH),
-                                                cornerRadius = CornerRadius(barW / 2f, barW / 2f),
-                                            )
+                                // Strict sleep core zone
+                                val coreBg = when (night?.outcome) {
+                                    "passed" -> Mint400.copy(alpha = 0.22f)
+                                    "failed" -> Moon500.copy(alpha = 0.14f)
+                                    "unverified" -> Amber400.copy(alpha = 0.14f)
+                                    else -> Moon500.copy(alpha = 0.08f)
+                                }
+                                drawRect(
+                                    color = coreBg,
+                                    topLeft = Offset(leftBufW, 0f),
+                                    size = Size(coreW, size.height),
+                                )
 
-                                            // Bright dot at sleep onset / last active time
-                                            if (lastMs != null && startY > 2.dp.toPx()) {
-                                                drawCircle(
-                                                    color = pillColor,
-                                                    radius = if (selectedDays <= 7) 3.5.dp.toPx() else 2.dp.toPx(),
-                                                    center = Offset(size.width / 2f, startY),
+                                // Actual phone-use blocks from activeSpans (no early-wake bug!)
+                                if (night != null) {
+                                    val winStart = parseIsoEpoch(night.bedtimeTargetStart)
+                                    val winEnd = parseIsoEpoch(night.bedtimeTargetEnd)
+                                    if (winStart != null && winEnd != null && winEnd > winStart) {
+                                        val totalMs = (winEnd - winStart).toFloat()
+                                        val coreStartMs = winStart + effectiveEdgeMin * 60_000L
+                                        val coreEndMs = winEnd - effectiveEdgeMin * 60_000L
+
+                                        night.activeSpans.forEach { span ->
+                                            val sMs = parseIsoEpoch(span.startedAt) ?: return@forEach
+                                            val eMs = parseIsoEpoch(span.endedAt) ?: return@forEach
+                                            val clampedS = sMs.coerceIn(winStart, winEnd)
+                                            val clampedE = eMs.coerceIn(winStart, winEnd)
+                                            if (clampedE <= clampedS) return@forEach
+
+                                            // Split visually if a span crosses buffer/core boundary
+                                            val pts = listOf(clampedS, coreStartMs, coreEndMs, clampedE)
+                                                .filter { it in clampedS..clampedE }
+                                                .distinct()
+                                                .sorted()
+                                            for (idx in 0 until pts.size - 1) {
+                                                val segS = pts[idx]
+                                                val segE = pts[idx + 1]
+                                                if (segE <= segS) continue
+                                                val mid = (segS + segE) / 2L
+                                                val inCore = mid in coreStartMs until coreEndMs
+                                                val leftPx = ((segS - winStart) / totalMs).coerceIn(0f, 1f) * size.width
+                                                val rightPx = ((segE - winStart) / totalMs).coerceIn(0f, 1f) * size.width
+                                                val blockW = (rightPx - leftPx).coerceAtLeast(3.dp.toPx())
+                                                drawRoundRect(
+                                                    color = if (inCore) Coral400.copy(alpha = 0.92f) else Champagne400.copy(alpha = 0.85f),
+                                                    topLeft = Offset(leftPx, 2.dp.toPx()),
+                                                    size = Size(blockW, size.height - 4.dp.toPx()),
+                                                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
                                                 )
                                             }
                                         }
                                     }
                                 }
-                            }
-                        }
 
-                        if (nights.isEmpty()) {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "Sleep core preview · bars appear after 1st night",
-                                    color = Slate400,
-                                    fontSize = 10.sp,
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // X-axis date labels
-                    if (selectedDays <= 7) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            slotDates.forEach { date ->
-                                val isRecorded = byDate.containsKey(date.toString())
-                                Box(
-                                    modifier = Modifier.weight(1f),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "%02d/%02d".format(date.monthValue, date.dayOfMonth),
-                                        color = if (isRecorded) Slate300 else Slate500,
-                                        fontSize = 9.sp,
-                                        fontFamily = FontFamily.Monospace,
+                                // Dashed buffer/core boundary dividers
+                                if (effectiveEdgeMin > 0) {
+                                    val dash = PathEffect.dashPathEffect(floatArrayOf(5f, 4f))
+                                    drawLine(
+                                        color = Champagne400.copy(alpha = 0.70f),
+                                        start = Offset(leftBufW, 0f),
+                                        end = Offset(leftBufW, size.height),
+                                        strokeWidth = 1.dp.toPx(),
+                                        pathEffect = dash,
+                                    )
+                                    drawLine(
+                                        color = Champagne400.copy(alpha = 0.70f),
+                                        start = Offset(rightBufX, 0f),
+                                        end = Offset(rightBufX, size.height),
+                                        strokeWidth = 1.dp.toPx(),
+                                        pathEffect = dash,
                                     )
                                 }
                             }
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            val first = slotDates.first()
-                            val mid = slotDates[slotDates.size / 2]
-                            val last = slotDates.last()
-                            Text("%02d/%02d".format(first.monthValue, first.dayOfMonth), color = Slate500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                            Text("%02d/%02d".format(mid.monthValue, mid.dayOfMonth), color = Slate500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                            Text("%02d/%02d".format(last.monthValue, last.dayOfMonth), color = Slate500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                         }
                     }
                 }
@@ -1203,15 +1328,14 @@ private fun SleepCoreTimelineCard(
             // Legend row
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                TimelineLegendItem(color = Mint400.copy(alpha = 0.45f), label = "Clean Core")
                 if (effectiveEdgeMin > 0) {
-                    TimelineLegendItem(color = Champagne400.copy(alpha = 0.65f), label = "Edge Buffer")
+                    TimelineLegendItem(color = Champagne400.copy(alpha = 0.85f), label = "Buffer Use")
                 }
-                TimelineLegendItem(color = Moon400.copy(alpha = 0.55f), label = "Strict Core")
-                TimelineLegendItem(color = Mint400, label = "Passed")
-                TimelineLegendItem(color = Coral400, label = "Breached")
+                TimelineLegendItem(color = Coral400, label = "Core Use")
             }
         }
     }

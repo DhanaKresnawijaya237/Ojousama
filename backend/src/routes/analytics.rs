@@ -1,9 +1,13 @@
 use crate::auth::AuthUser;
 use crate::error::AppError;
-use crate::finalizer::{count_unlock_bursts, finalize_night_for_user, merge_spans_duration_sec};
+use crate::finalizer::{
+    count_unlock_bursts, finalize_night_for_user, merge_spans, merge_spans_duration_sec,
+    recompute_user_streaks,
+};
 use crate::models::{
-    mask_app_label, AnalyticsSummaryResponse, CulpritAppDto, HeatmapDayDto, NightDetailResponse,
-    NightNudgeDto, NightSessionDto, NightlySummaryDto, TonightLiveDto, UserRow,
+    mask_app_label, ActiveSpanDto, AnalyticsSummaryResponse, ClearAnalyticsResponse, CulpritAppDto,
+    HeatmapDayDto, NightDetailResponse, NightNudgeDto, NightSessionDto, NightlySummaryDto,
+    TonightLiveDto, UserRow,
 };
 use crate::schedule::{
     clip_span, is_in_bedtime, latest_completed_night_date, night_date_for, strict_core_bounds,
@@ -20,6 +24,19 @@ use uuid::Uuid;
 #[derive(Debug, Deserialize)]
 pub struct SummaryQuery {
     pub days: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ClearRangeQuery {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct NightSpanRow {
+    night_date: NaiveDate,
+    started_at: DateTime<Utc>,
+    ended_at: DateTime<Utc>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -134,6 +151,74 @@ pub async fn get_friend_analytics_summary(
     Ok(Json(resp))
 }
 
+/// `DELETE /v1/analytics/nights?from=YYYY-MM-DD&to=YYYY-MM-DD`:
+/// Clears the authenticated user's usage sessions, nightly summaries, and received nudges
+/// for the specified inclusive night_date range and recomputes streaks.
+pub async fn clear_analytics_range(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Query(query): Query<ClearRangeQuery>,
+) -> Result<Json<ClearAnalyticsResponse>, AppError> {
+    let from = NaiveDate::parse_from_str(query.from.trim(), "%Y-%m-%d")
+        .map_err(|_| AppError::BadRequest("invalid 'from' date, expected YYYY-MM-DD".into()))?;
+    let to = NaiveDate::parse_from_str(query.to.trim(), "%Y-%m-%d")
+        .map_err(|_| AppError::BadRequest("invalid 'to' date, expected YYYY-MM-DD".into()))?;
+    if from > to {
+        return Err(AppError::BadRequest(
+            "'from' date must be on or before 'to' date".into(),
+        ));
+    }
+
+    let deleted_sessions = sqlx::query(
+        "DELETE FROM usage_sessions
+         WHERE user_id = $1 AND night_date >= $2 AND night_date <= $3",
+    )
+    .bind(user.id)
+    .bind(from)
+    .bind(to)
+    .execute(&state.db)
+    .await?
+    .rows_affected();
+
+    let deleted_summaries = sqlx::query(
+        "DELETE FROM nightly_summaries
+         WHERE user_id = $1 AND night_date >= $2 AND night_date <= $3",
+    )
+    .bind(user.id)
+    .bind(from)
+    .bind(to)
+    .execute(&state.db)
+    .await?
+    .rows_affected();
+
+    let deleted_nudges = sqlx::query(
+        "DELETE FROM nudges
+         WHERE receiver_id = $1 AND night_date >= $2 AND night_date <= $3",
+    )
+    .bind(user.id)
+    .bind(from)
+    .bind(to)
+    .execute(&state.db)
+    .await?
+    .rows_affected();
+
+    let (current_streak, longest_streak) = recompute_user_streaks(&state.db, user.id).await?;
+    // Ensure longest_streak reflects remaining history after deletion
+    sqlx::query("UPDATE users SET longest_streak = $1 WHERE id = $2")
+        .bind(longest_streak)
+        .bind(user.id)
+        .execute(&state.db)
+        .await?;
+
+    Ok(Json(ClearAnalyticsResponse {
+        deleted_sessions,
+        deleted_summaries,
+        deleted_nudges,
+        current_streak,
+        longest_streak,
+    }))
+}
+
 /// `GET /v1/analytics/night/{night_date}` (spec §7.1):
 pub async fn get_night_detail(
     State(state): State<AppState>,
@@ -211,19 +296,53 @@ async fn build_analytics_summary(
         })
         .collect();
 
+    let raw_spans = sqlx::query_as::<_, NightSpanRow>(
+        "SELECT night_date, started_at, ended_at
+         FROM usage_sessions
+         WHERE user_id = $1 AND night_date >= $2 AND during_bedtime = TRUE
+         ORDER BY started_at ASC",
+    )
+    .bind(user.id)
+    .bind(range_since)
+    .fetch_all(&state.db)
+    .await?;
+
+    let mut spans_by_night: HashMap<NaiveDate, Vec<(DateTime<Utc>, DateTime<Utc>)>> = HashMap::new();
+    for row in raw_spans {
+        spans_by_night
+            .entry(row.night_date)
+            .or_default()
+            .push((row.started_at, row.ended_at));
+    }
+
     let nights: Vec<NightlySummaryDto> = all_90d
         .into_iter()
         .filter(|r| r.night_date >= range_since)
-        .map(|r| NightlySummaryDto {
-            night_date: r.night_date.format("%Y-%m-%d").to_string(),
-            bedtime_target_start: r.bedtime_target_start,
-            bedtime_target_end: r.bedtime_target_end,
-            total_bedtime_usage_sec: r.total_bedtime_usage_sec,
-            unlock_count: r.unlock_count,
-            last_active_at: r.last_active_at,
-            top_app_label: r.top_app_label,
-            outcome: r.outcome,
-            streak_after_night: r.streak_after_night,
+        .map(|r| {
+            let active_spans = spans_by_night
+                .remove(&r.night_date)
+                .map(|raw| {
+                    merge_spans(&raw)
+                        .into_iter()
+                        .map(|(started_at, ended_at)| ActiveSpanDto {
+                            started_at,
+                            ended_at,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            NightlySummaryDto {
+                night_date: r.night_date.format("%Y-%m-%d").to_string(),
+                bedtime_target_start: r.bedtime_target_start,
+                bedtime_target_end: r.bedtime_target_end,
+                total_bedtime_usage_sec: r.total_bedtime_usage_sec,
+                unlock_count: r.unlock_count,
+                last_active_at: r.last_active_at,
+                top_app_label: r.top_app_label,
+                outcome: r.outcome,
+                streak_after_night: r.streak_after_night,
+                active_spans,
+            }
         })
         .collect();
 
@@ -347,6 +466,7 @@ async fn build_night_detail(
         top_app_label: r.top_app_label,
         outcome: r.outcome,
         streak_after_night: r.streak_after_night,
+        active_spans: Vec::new(),
     });
 
     let sessions = sqlx::query_as::<_, SessionDetailRow>(

@@ -34,6 +34,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/nudges", post(nudges::send_nudge))
         // Streaks & Historical Analytics
         .route("/v1/analytics/summary", get(analytics::get_analytics_summary))
+        .route("/v1/analytics/nights", delete(analytics::clear_analytics_range))
         .route("/v1/analytics/night/{night_date}", get(analytics::get_night_detail))
         .route(
             "/v1/friends/{user_id}/analytics/summary",

@@ -33,6 +33,9 @@ interface UsageSessionDao {
     @Query("DELETE FROM usage_sessions WHERE night_date = :nightDate AND source = 'backfill'")
     suspend fun deleteBackfillForNight(nightDate: String)
 
+    @Query("DELETE FROM usage_sessions WHERE night_date >= :fromDate AND night_date <= :toDate")
+    suspend fun deleteDateRange(fromDate: String, toDate: String)
+
     @Query("DELETE FROM usage_sessions")
     suspend fun clearAll()
 }

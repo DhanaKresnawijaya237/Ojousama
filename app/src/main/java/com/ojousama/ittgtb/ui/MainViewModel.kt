@@ -802,6 +802,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _selectedNightDetail.value = null
     }
 
+    fun clearAnalyticsRange(
+        fromDate: String,
+        toDate: String,
+        onComplete: () -> Unit = {},
+    ) {
+        if (!_isSignedIn.value) return
+        viewModelScope.launch {
+            _isLoadingAnalytics.value = true
+            try {
+                val res = apiClient.clearAnalyticsRange(fromDate, toDate)
+                withContext(Dispatchers.IO) {
+                    db.usageSessionDao().deleteDateRange(fromDate, toDate)
+                    // Prevent MorningBackfillRunner from immediately re-importing a night the user just cleared
+                    val latestNight = NightDateCalculator.latestCompletedNightDate(
+                        Instant.now(),
+                        prefs.getSchedule(),
+                    ).toString()
+                    if (latestNight >= fromDate && latestNight <= toDate) {
+                        prefs.lastBackfilledNightDate = latestNight
+                    }
+                }
+                _userProfile.value = _userProfile.value?.copy(
+                    currentStreak = res.currentStreak,
+                    longestStreak = res.longestStreak,
+                )
+                val rangeLabel = if (fromDate == toDate) fromDate else "$fromDate to $toDate"
+                showToast(
+                    "Cleared data for $rangeLabel (${res.deletedSummaries} nights, ${res.deletedSessions} sessions).",
+                    ToastTone.SUCCESS,
+                )
+                onComplete()
+                loadAnalytics(days = _analyticsDays.value, showSuccessToast = false)
+            } catch (e: Exception) {
+                showToast("Could not clear data: ${e.message}", ToastTone.ERROR)
+                _isLoadingAnalytics.value = false
+            }
+        }
+    }
+
     private fun applyWsDelta(msg: WsIncomingMessage) {
         val uid = msg.userId ?: return
         val current = _liveFriends.value

@@ -118,6 +118,9 @@ class OjousamaApiClient(
     suspend fun getNightDetail(nightDate: String): NightDetailResponse =
         requestJson("GET", "/v1/analytics/night/$nightDate", null)
 
+    suspend fun clearAnalyticsRange(fromDate: String, toDate: String): ClearAnalyticsResponse =
+        requestJson("DELETE", "/v1/analytics/nights?from=$fromDate&to=$toDate", null)
+
     suspend fun getFriendAnalyticsSummary(friendUserId: String, days: Int = 30): AnalyticsSummaryResponse =
         requestJson("GET", "/v1/friends/$friendUserId/analytics/summary?days=$days", null)
 

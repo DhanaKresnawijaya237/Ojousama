@@ -238,6 +238,12 @@ pub struct HeatmapDayDto {
 }
 
 #[derive(Debug, Serialize)]
+pub struct ActiveSpanDto {
+    pub started_at: DateTime<Utc>,
+    pub ended_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct NightlySummaryDto {
     pub night_date: String,
     pub bedtime_target_start: DateTime<Utc>,
@@ -248,6 +254,16 @@ pub struct NightlySummaryDto {
     pub top_app_label: Option<String>,
     pub outcome: String,
     pub streak_after_night: i32,
+    pub active_spans: Vec<ActiveSpanDto>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ClearAnalyticsResponse {
+    pub deleted_sessions: u64,
+    pub deleted_summaries: u64,
+    pub deleted_nudges: u64,
+    pub current_streak: i32,
+    pub longest_streak: i32,
 }
 
 #[derive(Debug, Serialize)]

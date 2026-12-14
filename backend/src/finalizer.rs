@@ -115,6 +115,11 @@ pub async fn finalize_night_for_user(
         return Ok(false);
     }
 
+    // Never fabricate summaries for nights that ended before the user's account existed
+    if window.bedtime_end <= user.created_at {
+        return Ok(false);
+    }
+
     if !force_recompute {
         let exists: Option<i64> = sqlx::query_scalar(
             "SELECT id FROM nightly_summaries WHERE user_id = $1 AND night_date = $2",

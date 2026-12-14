@@ -410,6 +410,7 @@ private fun OjousamaRoot(
                     detail = detail,
                     bedtimeStartLabel = analyticsSummary?.bedtimeStart ?: userProfile?.bedtimeStart ?: schedule.bedtimeStart.toString(),
                     bedtimeEndLabel = analyticsSummary?.bedtimeEnd ?: userProfile?.bedtimeEnd ?: schedule.bedtimeEnd.toString(),
+                    graceMinutes = analyticsSummary?.graceMinutes ?: userProfile?.graceMinutes ?: schedule.graceMinutes,
                     onDismiss = { viewModel.clearNightDetail() },
                 )
             }

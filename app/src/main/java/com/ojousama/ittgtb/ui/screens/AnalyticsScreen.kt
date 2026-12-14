@@ -795,11 +795,12 @@ private fun StreakHeatmapCard(
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(40.dp)
+                                            .height(48.dp)
                                             .clip(RoundedCornerShape(9.dp))
                                             .background(cellBg)
                                             .border(1.dp, cellBorder, RoundedCornerShape(9.dp))
-                                            .clickable(enabled = !isFuture) { onSelectNight(key) },
+                                            .clickable(enabled = !isFuture) { onSelectNight(key) }
+                                            .padding(horizontal = 2.dp, vertical = 4.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.Center,
                                     ) {
@@ -807,25 +808,42 @@ private fun StreakHeatmapCard(
                                             text = dayNum.toString(),
                                             color = textColor,
                                             fontSize = 11.sp,
+                                            lineHeight = 13.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
                                             fontWeight = if (isToday || dayData != null) FontWeight.SemiBold else FontWeight.Normal,
                                             fontFamily = FontFamily.Monospace,
                                         )
-                                        if (dayData != null) {
-                                            val mins = (dayData.totalBedtimeUsageSec / 60.0).roundToInt()
-                                            Text(
-                                                text = if (mins == 0) "✓" else "${mins}m",
-                                                color = when (dayData.outcome) {
-                                                    "passed" -> Mint400
-                                                    "failed" -> Coral400
-                                                    else -> Amber400
-                                                },
-                                                fontSize = 8.sp,
-                                                fontFamily = FontFamily.Monospace,
-                                            )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Box(
+                                            modifier = Modifier.height(11.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (dayData != null) {
+                                                val mins = (dayData.totalBedtimeUsageSec / 60.0).roundToInt()
+                                                val badgeText = when {
+                                                    mins <= 0 -> "✓"
+                                                    mins >= 60 -> "${mins / 60}h"
+                                                    else -> "${mins}m"
+                                                }
+                                                Text(
+                                                    text = badgeText,
+                                                    color = when (dayData.outcome) {
+                                                        "passed" -> Mint400
+                                                        "failed" -> Coral400
+                                                        else -> Amber400
+                                                    },
+                                                    fontSize = 8.sp,
+                                                    lineHeight = 10.sp,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    fontFamily = FontFamily.Monospace,
+                                                )
+                                            }
                                         }
                                     }
                                 } else {
-                                    Spacer(modifier = Modifier.weight(1f).height(40.dp))
+                                    Spacer(modifier = Modifier.weight(1f).height(48.dp))
                                 }
                             }
                         }

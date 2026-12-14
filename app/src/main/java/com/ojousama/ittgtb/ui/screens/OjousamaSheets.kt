@@ -47,6 +47,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import com.ojousama.ittgtb.data.UsageSessionEntity
 import com.ojousama.ittgtb.network.FriendsListResponse
 import com.ojousama.ittgtb.network.NightDetailResponse
+import com.ojousama.ittgtb.network.NightSessionDto
 import com.ojousama.ittgtb.network.UserSearchItem
 import com.ojousama.ittgtb.tracking.BedtimeSchedule
 import com.ojousama.ittgtb.tracking.InstalledAppInfo
@@ -921,9 +923,12 @@ fun NightDetailSheet(
     detail: NightDetailResponse,
     bedtimeStartLabel: String,
     bedtimeEndLabel: String,
+    graceMinutes: Int = 0,
     onDismiss: () -> Unit,
 ) {
     val timeFmt = remember { DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()) }
+    val coalescedSessions = remember(detail.sessions) { coalesceNightSessions(detail.sessions) }
+    var minSessionMinutes by remember(detail.nightDate) { mutableIntStateOf(0) }
     val outcome = detail.summary?.outcome ?: "unverified"
     val (badgeBg, badgeText) = when (outcome) {
         "passed" -> Mint400.copy(alpha = 0.16f) to Mint400
@@ -983,6 +988,16 @@ fun NightDetailSheet(
             val winEnd = parseIsoEpochSheet(detail.summary?.bedtimeTargetEnd)
             val axisStartLabel = winStart?.let { timeFmt.format(Instant.ofEpochMilli(it)) } ?: bedtimeStartLabel
             val axisEndLabel = winEnd?.let { timeFmt.format(Instant.ofEpochMilli(it)) } ?: bedtimeEndLabel
+            val effectiveEdgeMs = remember(winStart, winEnd, graceMinutes) {
+                if (winStart != null && winEnd != null && winEnd > winStart && graceMinutes > 0) {
+                    val windowMs = winEnd - winStart
+                    minOf(graceMinutes.toLong() * 60_000L, windowMs / 4L)
+                } else {
+                    0L
+                }
+            }
+            val coreStartMs = if (winStart != null && effectiveEdgeMs > 0L) winStart + effectiveEdgeMs else null
+            val coreEndMs = if (winEnd != null && effectiveEdgeMs > 0L) winEnd - effectiveEdgeMs else null
 
             Column(
                 modifier = Modifier
@@ -1013,7 +1028,23 @@ fun NightDetailSheet(
                     if (winStart != null && winEnd != null && winEnd > winStart) {
                         val totalMs = (winEnd - winStart).toFloat()
                         Canvas(modifier = Modifier.fillMaxSize()) {
-                            detail.sessions.filter { it.duringBedtime }.forEach { s ->
+                            // Shaded wind-down & early-wake edge buffers
+                            if (coreStartMs != null && coreEndMs != null) {
+                                val csX = ((coreStartMs - winStart) / totalMs).coerceIn(0f, 1f) * size.width
+                                val ceX = ((coreEndMs - winStart) / totalMs).coerceIn(0f, 1f) * size.width
+                                drawRect(
+                                    color = Champagne400.copy(alpha = 0.14f),
+                                    topLeft = Offset(0f, 0f),
+                                    size = Size(csX, size.height),
+                                )
+                                drawRect(
+                                    color = Champagne400.copy(alpha = 0.14f),
+                                    topLeft = Offset(ceX, 0f),
+                                    size = Size(size.width - ceX, size.height),
+                                )
+                            }
+
+                            coalescedSessions.filter { it.duringBedtime }.forEach { s ->
                                 val sMs = parseIsoEpochSheet(s.startedAt) ?: return@forEach
                                 val eMs = parseIsoEpochSheet(s.endedAt) ?: return@forEach
                                 val left = ((sMs - winStart) / totalMs).coerceIn(0f, 1f) * size.width
@@ -1024,6 +1055,28 @@ fun NightDetailSheet(
                                     size = Size((right - left).coerceAtLeast(3.dp.toPx()), size.height),
                                 )
                             }
+
+                            // Dashed buffer boundary lines
+                            if (coreStartMs != null && coreEndMs != null) {
+                                val dash = PathEffect.dashPathEffect(floatArrayOf(5f, 4f))
+                                val csX = ((coreStartMs - winStart) / totalMs).coerceIn(0f, 1f) * size.width
+                                val ceX = ((coreEndMs - winStart) / totalMs).coerceIn(0f, 1f) * size.width
+                                drawLine(
+                                    color = Champagne400.copy(alpha = 0.85f),
+                                    start = Offset(csX, 0f),
+                                    end = Offset(csX, size.height),
+                                    strokeWidth = 1.2.dp.toPx(),
+                                    pathEffect = dash,
+                                )
+                                drawLine(
+                                    color = Champagne400.copy(alpha = 0.85f),
+                                    start = Offset(ceX, 0f),
+                                    end = Offset(ceX, size.height),
+                                    strokeWidth = 1.2.dp.toPx(),
+                                    pathEffect = dash,
+                                )
+                            }
+
                             detail.nudges.forEach { n ->
                                 val nMs = parseIsoEpochSheet(n.createdAt) ?: return@forEach
                                 val x = ((nMs - winStart) / totalMs).coerceIn(0f, 1f) * size.width
@@ -1043,6 +1096,12 @@ fun NightDetailSheet(
                         Box(modifier = Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(Coral400))
                         Text("Screen on", color = Slate400, fontSize = 10.sp)
                     }
+                    if (coreStartMs != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Box(modifier = Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(Champagne400.copy(alpha = 0.55f)))
+                            Text("Edge buffer", color = Slate400, fontSize = 10.sp)
+                        }
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Box(modifier = Modifier.width(2.dp).height(10.dp).background(Champagne300))
                         Text("Nudge received", color = Slate400, fontSize = 10.sp)
@@ -1050,7 +1109,7 @@ fun NightDetailSheet(
                 }
             }
 
-            if (detail.sessions.isEmpty() && detail.nudges.isEmpty()) {
+            if (coalescedSessions.isEmpty() && detail.nudges.isEmpty()) {
                 Text(
                     text = "No phone sessions or nudges recorded for this night.",
                     color = Slate400,
@@ -1058,8 +1117,14 @@ fun NightDetailSheet(
                     modifier = Modifier.padding(vertical = 12.dp),
                 )
             } else {
-                if (detail.sessions.isNotEmpty()) {
-                    // Build deterministic distinct colors for each app in this night's sessions
+                if (coalescedSessions.isNotEmpty()) {
+                    val filteredSessions = remember(coalescedSessions, minSessionMinutes) {
+                        val minSec = minSessionMinutes * 60
+                        if (minSec <= 0) coalescedSessions else coalescedSessions.filter { it.durationSec >= minSec }
+                    }
+                    val hiddenCount = coalescedSessions.size - filteredSessions.size
+
+                    // Build deterministic distinct colors for each app across all coalesced sessions
                     val appPalette = remember {
                         listOf(
                             Color(0xFFFB7185), // Rose/Coral
@@ -1074,41 +1139,92 @@ fun NightDetailSheet(
                             Color(0xFF818CF8), // Indigo
                         )
                     }
-                    val appTotalsOrdered = remember(detail.sessions) {
-                        detail.sessions
+                    val allAppsOrdered = remember(coalescedSessions) {
+                        coalescedSessions
                             .groupBy { it.appLabel }
                             .map { (label, list) -> label to list.sumOf { it.durationSec.toLong() } }
                             .sortedByDescending { it.second }
                     }
-                    val appColorMap = remember(appTotalsOrdered) {
-                        appTotalsOrdered.mapIndexed { idx, (label, _) ->
+                    val appColorMap = remember(allAppsOrdered) {
+                        allAppsOrdered.mapIndexed { idx, (label, _) ->
                             label to appPalette[idx % appPalette.size]
                         }.toMap()
                     }
+                    val visibleAppTotals = remember(filteredSessions) {
+                        filteredSessions
+                            .groupBy { it.appLabel }
+                            .map { (label, list) -> label to list.sumOf { it.durationSec.toLong() } }
+                            .sortedByDescending { it.second }
+                    }
 
                     // Color-coded App Sessions Timeline Bar
-                    val sessionStartMs = remember(detail.sessions, winStart) {
-                        val earliest = detail.sessions.mapNotNull { parseIsoEpochSheet(it.startedAt) }.minOrNull()
+                    val sessionStartMs = remember(coalescedSessions, winStart) {
+                        val earliest = coalescedSessions.mapNotNull { parseIsoEpochSheet(it.startedAt) }.minOrNull()
                         when {
                             winStart != null && earliest != null -> minOf(winStart, earliest)
                             else -> winStart ?: earliest
                         }
                     }
-                    val sessionEndMs = remember(detail.sessions, winEnd) {
-                        val latest = detail.sessions.mapNotNull { parseIsoEpochSheet(it.endedAt) }.maxOrNull()
+                    val sessionEndMs = remember(coalescedSessions, winEnd) {
+                        val latest = coalescedSessions.mapNotNull { parseIsoEpochSheet(it.endedAt) }.maxOrNull()
                         when {
                             winEnd != null && latest != null -> maxOf(winEnd, latest)
                             else -> winEnd ?: latest
                         }
                     }
 
-                    Text(
-                        text = "SESSIONS",
-                        color = Slate400,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.7.sp,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "SESSIONS (${filteredSessions.size})",
+                            color = Slate400,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.7.sp,
+                        )
+                        if (hiddenCount > 0) {
+                            Text(
+                                text = "$hiddenCount hidden (<${minSessionMinutes}m)",
+                                color = Slate500,
+                                fontSize = 10.sp,
+                            )
+                        }
+                    }
+
+                    // Minimum duration filter pills (All | ≥1m | ≥2m | ≥5m | ≥10m)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Min:", color = Slate500, fontSize = 10.sp)
+                        listOf(0 to "All", 1 to "≥1m", 2 to "≥2m", 5 to "≥5m", 10 to "≥10m").forEach { (mins, label) ->
+                            val selected = minSessionMinutes == mins
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) Moon500.copy(alpha = 0.25f) else Obsidian850)
+                                    .border(
+                                        1.dp,
+                                        if (selected) Moon400.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f),
+                                        RoundedCornerShape(8.dp),
+                                    )
+                                    .clickable { minSessionMinutes = mins }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) Moon300 else Slate400,
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            }
+                        }
+                    }
 
                     if (sessionStartMs != null && sessionEndMs != null && sessionEndMs > sessionStartMs) {
                         val appAxisStart = timeFmt.format(Instant.ofEpochMilli(sessionStartMs))
@@ -1142,7 +1258,29 @@ fun NightDetailSheet(
                                     .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(8.dp)),
                             ) {
                                 Canvas(modifier = Modifier.fillMaxSize()) {
-                                    detail.sessions.forEach { s ->
+                                    // Shaded wind-down & early-wake edge buffers
+                                    if (winStart != null && winEnd != null && coreStartMs != null && coreEndMs != null) {
+                                        val wsX = ((winStart - sessionStartMs) / spanTotalMs).coerceIn(0f, 1f) * size.width
+                                        val csX = ((coreStartMs - sessionStartMs) / spanTotalMs).coerceIn(0f, 1f) * size.width
+                                        val ceX = ((coreEndMs - sessionStartMs) / spanTotalMs).coerceIn(0f, 1f) * size.width
+                                        val weX = ((winEnd - sessionStartMs) / spanTotalMs).coerceIn(0f, 1f) * size.width
+                                        if (csX > wsX) {
+                                            drawRect(
+                                                color = Champagne400.copy(alpha = 0.14f),
+                                                topLeft = Offset(wsX, 0f),
+                                                size = Size(csX - wsX, size.height),
+                                            )
+                                        }
+                                        if (weX > ceX) {
+                                            drawRect(
+                                                color = Champagne400.copy(alpha = 0.14f),
+                                                topLeft = Offset(ceX, 0f),
+                                                size = Size(weX - ceX, size.height),
+                                            )
+                                        }
+                                    }
+
+                                    filteredSessions.forEach { s ->
                                         val sMs = parseIsoEpochSheet(s.startedAt) ?: return@forEach
                                         val eMs = parseIsoEpochSheet(s.endedAt) ?: return@forEach
                                         val left = ((sMs - sessionStartMs) / spanTotalMs).coerceIn(0f, 1f) * size.width
@@ -1154,12 +1292,13 @@ fun NightDetailSheet(
                                             size = Size((right - left).coerceAtLeast(3.dp.toPx()), size.height),
                                         )
                                     }
-                                    // Subtle bedtime start/end markers if sessions extend outside bedtime
-                                    val dash = PathEffect.dashPathEffect(floatArrayOf(4f, 4f))
+
+                                    val dash = PathEffect.dashPathEffect(floatArrayOf(5f, 4f))
+                                    // Dashed bedtime start/end markers if sessions extend outside bedtime
                                     if (winStart != null && winStart > sessionStartMs && winStart < sessionEndMs) {
                                         val x = ((winStart - sessionStartMs) / spanTotalMs).coerceIn(0f, 1f) * size.width
                                         drawLine(
-                                            color = Color.White.copy(alpha = 0.55f),
+                                            color = Color.White.copy(alpha = 0.45f),
                                             start = Offset(x, 0f),
                                             end = Offset(x, size.height),
                                             strokeWidth = 1.dp.toPx(),
@@ -1169,10 +1308,31 @@ fun NightDetailSheet(
                                     if (winEnd != null && winEnd > sessionStartMs && winEnd < sessionEndMs) {
                                         val x = ((winEnd - sessionStartMs) / spanTotalMs).coerceIn(0f, 1f) * size.width
                                         drawLine(
-                                            color = Color.White.copy(alpha = 0.55f),
+                                            color = Color.White.copy(alpha = 0.45f),
                                             start = Offset(x, 0f),
                                             end = Offset(x, size.height),
                                             strokeWidth = 1.dp.toPx(),
+                                            pathEffect = dash,
+                                        )
+                                    }
+                                    // Dashed champagne edge-buffer / strict-core lines
+                                    if (coreStartMs != null && coreStartMs in sessionStartMs..sessionEndMs) {
+                                        val x = ((coreStartMs - sessionStartMs) / spanTotalMs).coerceIn(0f, 1f) * size.width
+                                        drawLine(
+                                            color = Champagne400.copy(alpha = 0.85f),
+                                            start = Offset(x, 0f),
+                                            end = Offset(x, size.height),
+                                            strokeWidth = 1.2.dp.toPx(),
+                                            pathEffect = dash,
+                                        )
+                                    }
+                                    if (coreEndMs != null && coreEndMs in sessionStartMs..sessionEndMs) {
+                                        val x = ((coreEndMs - sessionStartMs) / spanTotalMs).coerceIn(0f, 1f) * size.width
+                                        drawLine(
+                                            color = Champagne400.copy(alpha = 0.85f),
+                                            start = Offset(x, 0f),
+                                            end = Offset(x, size.height),
+                                            strokeWidth = 1.2.dp.toPx(),
                                             pathEffect = dash,
                                         )
                                     }
@@ -1185,7 +1345,7 @@ fun NightDetailSheet(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                appTotalsOrdered.forEach { (label, durSec) ->
+                                visibleAppTotals.forEach { (label, durSec) ->
                                     val c = appColorMap[label] ?: Coral400
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1208,48 +1368,57 @@ fun NightDetailSheet(
                         }
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        detail.sessions.take(25).forEach { s ->
-                            val sStr = parseIsoEpochSheet(s.startedAt)?.let { timeFmt.format(Instant.ofEpochMilli(it)) } ?: ""
-                            val eStr = parseIsoEpochSheet(s.endedAt)?.let { timeFmt.format(Instant.ofEpochMilli(it)) } ?: ""
-                            val appColor = appColorMap[s.appLabel] ?: Coral400
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Obsidian950.copy(alpha = 0.85f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(appColor),
+                    if (filteredSessions.isEmpty()) {
+                        Text(
+                            text = "No sessions ≥${minSessionMinutes}m on this night.",
+                            color = Slate500,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(vertical = 6.dp),
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            filteredSessions.take(30).forEach { s ->
+                                val sStr = parseIsoEpochSheet(s.startedAt)?.let { timeFmt.format(Instant.ofEpochMilli(it)) } ?: ""
+                                val eStr = parseIsoEpochSheet(s.endedAt)?.let { timeFmt.format(Instant.ofEpochMilli(it)) } ?: ""
+                                val appColor = appColorMap[s.appLabel] ?: Coral400
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Obsidian950.copy(alpha = 0.85f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(appColor),
+                                            )
+                                            Text(s.appLabel, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                            SmallTag(s.source.uppercase(), Obsidian800, Slate400)
+                                        }
+                                        Text(
+                                            text = "$sStr – $eStr",
+                                            color = Slate500,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp,
                                         )
-                                        Text(s.appLabel, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                        SmallTag(s.source.uppercase(), Obsidian800, Slate400)
                                     }
                                     Text(
-                                        text = "$sStr – $eStr",
-                                        color = Slate500,
+                                        text = formatDuration(s.durationSec.toLong()),
+                                        color = if (s.duringBedtime) Coral300 else Slate400,
                                         fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
+                                        fontSize = 12.sp,
                                     )
                                 }
-                                Text(
-                                    text = formatDuration(s.durationSec.toLong()),
-                                    color = if (s.duringBedtime) Coral300 else Slate400,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.sp,
-                                )
                             }
                         }
                     }
@@ -1743,6 +1912,55 @@ private fun DatePickerFieldCard(
             )
         }
     }
+}
+
+/**
+ * Merges consecutive or overlapping same-app backend sessions (such as 5-minute periodic
+ * checkpoints or overlapping live + backfill rows) into single clean display sessions.
+ */
+private fun coalesceNightSessions(
+    sessions: List<NightSessionDto>,
+    maxGapMs: Long = 20_000L,
+): List<NightSessionDto> {
+    if (sessions.size <= 1) return sessions
+    data class Parsed(val dto: NightSessionDto, val startMs: Long, val endMs: Long)
+
+    val sorted = sessions.mapNotNull { dto ->
+        val s = parseIsoEpochSheet(dto.startedAt) ?: return@mapNotNull null
+        val e = parseIsoEpochSheet(dto.endedAt) ?: return@mapNotNull null
+        if (e <= s) return@mapNotNull null
+        Parsed(dto, s, e)
+    }.sortedBy { it.startMs }
+
+    if (sorted.isEmpty()) return sessions
+
+    val merged = ArrayList<Parsed>(sorted.size)
+    for (next in sorted) {
+        val prev = merged.lastOrNull()
+        val canMerge = prev != null &&
+            prev.dto.appLabel == next.dto.appLabel &&
+            next.startMs <= prev.endMs + maxGapMs
+
+        if (canMerge && prev != null) {
+            val combinedEnd = maxOf(prev.endMs, next.endMs)
+            val combinedDurSec = ((combinedEnd - prev.startMs) / 1000L).toInt().coerceAtLeast(1)
+            val combinedSource = if (prev.dto.source == next.dto.source) prev.dto.source else "merged"
+            merged[merged.lastIndex] = Parsed(
+                dto = prev.dto.copy(
+                    endedAt = Instant.ofEpochMilli(combinedEnd).toString(),
+                    durationSec = combinedDurSec,
+                    duringBedtime = prev.dto.duringBedtime || next.dto.duringBedtime,
+                    source = combinedSource,
+                ),
+                startMs = prev.startMs,
+                endMs = combinedEnd,
+            )
+        } else {
+            merged.add(next)
+        }
+    }
+
+    return merged.map { it.dto }
 }
 
 private fun parseIsoEpochSheet(iso: String?): Long? {

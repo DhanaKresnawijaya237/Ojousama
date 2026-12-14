@@ -438,12 +438,12 @@ async fn build_night_detail(
     state: &AppState,
     user: &UserRow,
     night_date_str: &str,
-    caller_is_self: bool,
+    _caller_is_self: bool,
 ) -> Result<NightDetailResponse, AppError> {
     let night_date = NaiveDate::parse_from_str(night_date_str.trim(), "%Y-%m-%d")
         .map_err(|_| AppError::BadRequest("invalid night_date, expected YYYY-MM-DD".into()))?;
 
-    let _ = finalize_night_for_user(state, user, night_date, false, caller_is_self).await;
+    // Pure read-only inspection: never fabricate a finalized summary or alter streaks when tapping an empty date.
 
     let summary = sqlx::query_as::<_, SummaryRow>(
         "SELECT night_date, bedtime_target_start, bedtime_target_end,

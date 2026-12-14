@@ -469,9 +469,9 @@ fun ProfileSettingsScreen(
                         )
                         Text(
                             text = if (graceMin > 0) {
-                                "Strict sleep core: $strictCore (±${graceMin}m edge buffer · 1m core tolerance)"
+                                "Strict sleep core: $strictCore (±${graceMin}m edge buffer · 5m core limit)"
                             } else {
-                                "Strict sleep window: $strictCore (1m core tolerance)"
+                                "Strict sleep window: $strictCore (5m core limit)"
                             },
                             color = Slate400,
                             fontSize = 11.sp,

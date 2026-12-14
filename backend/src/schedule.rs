@@ -59,8 +59,8 @@ fn resolve_local_to_utc(tz: Tz, date: NaiveDate, time: NaiveTime) -> DateTime<Ut
 }
 
 /// Anti-misclick tolerance inside the strict sleep core (seconds).
-/// Brief accidental unlocks (< 60s total inside the strict core) won't break a streak or fire alerts.
-pub const CORE_TOLERANCE_SEC: i32 = 60;
+/// Brief unlocks (<= 5 min total inside the strict core) won't break a streak or fire alerts.
+pub const CORE_TOLERANCE_SEC: i32 = 300;
 
 /// Computes the strict sleep core `[core_start, core_end]` by trimming `grace_minutes`
 /// from both the start (wind-down buffer) and end (early-wake buffer) of the bedtime window.

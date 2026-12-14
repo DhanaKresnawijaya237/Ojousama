@@ -64,6 +64,7 @@ class BedtimeTrackerService : LifecycleService() {
     private lateinit var uploader: TelemetryUploader
 
     private var pollingJob: Job? = null
+    private var keyguardWatchJob: Job? = null
     private var isReceiverRegistered = false
 
     // Active debounced foreground session tracking
@@ -80,12 +81,7 @@ class BedtimeTrackerService : LifecycleService() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> handleScreenOff()
                 Intent.ACTION_USER_PRESENT -> handleScreenUnlocked()
-                Intent.ACTION_SCREEN_ON -> {
-                    // If the device has no lock screen (keyguard not locked), treat SCREEN_ON as unlocked
-                    if (!isKeyguardLocked()) {
-                        handleScreenUnlocked()
-                    }
-                }
+                Intent.ACTION_SCREEN_ON -> handleScreenOn()
             }
         }
     }
@@ -138,6 +134,10 @@ class BedtimeTrackerService : LifecycleService() {
                     backfillRunner.runForCompletedNight(force = true)
                 }
             }
+
+            ACTION_START, ACTION_SYNC_SCREEN_STATE -> {
+                reconcileScreenState("onStartCommand:${intent.action}")
+            }
         }
         return START_STICKY
     }
@@ -146,6 +146,8 @@ class BedtimeTrackerService : LifecycleService() {
         flushActiveSession(System.currentTimeMillis())
         pollingJob?.cancel()
         pollingJob = null
+        keyguardWatchJob?.cancel()
+        keyguardWatchJob = null
         unregisterScreenReceiver()
         isRunning = false
         _state.value = _state.value.copy(
@@ -177,11 +179,13 @@ class BedtimeTrackerService : LifecycleService() {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_USER_PRESENT)
         }
+        // System broadcasts (ACTION_SCREEN_ON/OFF, ACTION_USER_PRESENT) require RECEIVER_EXPORTED
+        // on Android 14+ (API 34+) so OEMs don't drop unlock events after sleep/Doze.
         ContextCompat.registerReceiver(
             this,
             screenReceiver,
             filter,
-            ContextCompat.RECEIVER_NOT_EXPORTED,
+            ContextCompat.RECEIVER_EXPORTED,
         )
         isReceiverRegistered = true
     }
@@ -198,6 +202,8 @@ class BedtimeTrackerService : LifecycleService() {
 
     private fun handleScreenOff() {
         val now = System.currentTimeMillis()
+        keyguardWatchJob?.cancel()
+        keyguardWatchJob = null
         pollingJob?.cancel()
         pollingJob = null
 
@@ -230,7 +236,40 @@ class BedtimeTrackerService : LifecycleService() {
         }
     }
 
+    private fun handleScreenOn() {
+        if (!isKeyguardLocked()) {
+            handleScreenUnlocked()
+            return
+        }
+        // Biometric/face unlock on many OEMs finishes 100-500ms after SCREEN_ON and may skip
+        // ACTION_USER_PRESENT. Watch keyguard briefly while the screen is awake, then stop.
+        keyguardWatchJob?.cancel()
+        keyguardWatchJob = lifecycleScope.launch(Dispatchers.IO) {
+            repeat(20) {
+                delay(1_000L)
+                if (!isScreenInteractive()) return@launch
+                if (!isKeyguardLocked()) {
+                    handleScreenUnlocked()
+                    return@launch
+                }
+            }
+        }
+    }
+
+    private fun reconcileScreenState(source: String) {
+        val unlockedNow = isScreenInteractive() && !isKeyguardLocked()
+        if (unlockedNow && (!_state.value.isScreenUnlocked || pollingJob?.isActive != true)) {
+            logAsync("SCREEN", "Reconciled unlocked state ($source) — resuming polling")
+            handleScreenUnlocked()
+        } else if (!unlockedNow && _state.value.isScreenUnlocked) {
+            handleScreenOff()
+        }
+    }
+
     private fun handleScreenUnlocked() {
+        keyguardWatchJob?.cancel()
+        keyguardWatchJob = null
+        if (_state.value.isScreenUnlocked && pollingJob?.isActive == true) return
         val now = System.currentTimeMillis()
         val health = evaluateHealth()
         val seq = prefs.nextSeq()
@@ -506,6 +545,7 @@ class BedtimeTrackerService : LifecycleService() {
         const val ACTION_START = "com.ojousama.ittgtb.action.START"
         const val ACTION_STOP = "com.ojousama.ittgtb.action.STOP"
         const val ACTION_RUN_BACKFILL = "com.ojousama.ittgtb.action.RUN_BACKFILL"
+        const val ACTION_SYNC_SCREEN_STATE = "com.ojousama.ittgtb.action.SYNC_SCREEN_STATE"
 
         @Volatile
         var isRunning: Boolean = false
@@ -543,6 +583,19 @@ class BedtimeTrackerService : LifecycleService() {
         fun stop(context: Context) {
             val appContext = context.applicationContext
             appContext.stopService(Intent(appContext, BedtimeTrackerService::class.java))
+        }
+
+        /** Nudge an already-running service to reconcile screen/keyguard state if an OEM dropped USER_PRESENT. */
+        fun syncScreenStateIfRunning(context: Context) {
+            if (!isRunning) return
+            val appContext = context.applicationContext
+            runCatching {
+                appContext.startService(
+                    Intent(appContext, BedtimeTrackerService::class.java).apply {
+                        action = ACTION_SYNC_SCREEN_STATE
+                    }
+                )
+            }
         }
     }
 }

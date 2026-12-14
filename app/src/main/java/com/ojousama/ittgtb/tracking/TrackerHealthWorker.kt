@@ -68,6 +68,9 @@ class TrackerHealthWorker(
                 uploader.uploadHeartbeat(isScreenOn = isInteractive, health = TrackingHealth.DEGRADED)
             }
         } else if (isInteractive) {
+            if (serviceAlive && !BedtimeTrackerService.state.value.isScreenUnlocked) {
+                BedtimeTrackerService.syncScreenStateIfRunning(applicationContext)
+            }
             prefs.lastHeartbeatEpochMs = now
             uploader.uploadHeartbeat(isScreenOn = true, health = TrackingHealth.OK)
             uploader.flushPendingSessions()

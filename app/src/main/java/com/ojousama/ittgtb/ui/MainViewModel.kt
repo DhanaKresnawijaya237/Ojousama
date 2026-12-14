@@ -827,9 +827,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshPermissions(showFeedback: Boolean = false) {
         val snap = PermissionChecker.snapshot(appContext)
         _permissions.value = snap
-        if (prefs.monitoringEnabled && snap.hasUsageAccess && !BedtimeTrackerService.isRunning) {
-            BedtimeTrackerService.startSafely(appContext, "ActivityResume")
-            TrackerHealthWorker.schedule(appContext)
+        if (prefs.monitoringEnabled && snap.hasUsageAccess) {
+            if (!BedtimeTrackerService.isRunning) {
+                BedtimeTrackerService.startSafely(appContext, "ActivityResume")
+                TrackerHealthWorker.schedule(appContext)
+            } else {
+                BedtimeTrackerService.syncScreenStateIfRunning(appContext)
+            }
         }
         if (showFeedback) {
             if (snap.allCoreGranted) {

@@ -428,9 +428,9 @@ fun ProfileSettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text("Grace Buffer", color = Slate300, fontSize = 12.sp)
+                            Text("Sleep Edge Buffer", color = Slate300, fontSize = 12.sp)
                             Text(
-                                text = "$graceMin min",
+                                text = "±$graceMin min",
                                 color = if (isScheduleLocked) Slate400 else Champagne300,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp,
@@ -464,6 +464,18 @@ fun ProfileSettingsScreen(
                             Text("15m", color = Slate500, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                             Text("30m", color = Slate500, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                         }
+                        val strictCore = com.ojousama.ittgtb.tracking.NightDateCalculator.formatStrictCoreRange(
+                            startHour, startMinute, endHour, endMinute, graceMin
+                        )
+                        Text(
+                            text = if (graceMin > 0) {
+                                "Strict sleep core: $strictCore (±${graceMin}m edge buffer · 1m core tolerance)"
+                            } else {
+                                "Strict sleep window: $strictCore (1m core tolerance)"
+                            },
+                            color = Slate400,
+                            fontSize = 11.sp,
+                        )
                     }
 
                     Box(

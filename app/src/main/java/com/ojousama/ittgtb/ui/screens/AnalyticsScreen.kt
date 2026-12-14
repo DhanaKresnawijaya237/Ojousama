@@ -274,6 +274,7 @@ fun AnalyticsScreen(
             item {
                 TonightLiveCard(
                     tonight = tonight,
+                    bedtimeStart = summary.bedtimeStart,
                     bedtimeEnd = summary.bedtimeEnd,
                     graceMinutes = summary.graceMinutes,
                     onClick = { onSelectNight(tonight.nightDate) },
@@ -355,18 +356,34 @@ fun AnalyticsScreen(
 @Composable
 private fun TonightLiveCard(
     tonight: TonightLiveDto,
+    bedtimeStart: String,
     bedtimeEnd: String,
     graceMinutes: Int,
     onClick: () -> Unit,
 ) {
     val accent = if (tonight.graceExceeded) Coral400 else Mint400
-    val statusLabel = if (tonight.graceExceeded) "OVER GRACE" else "IN PROGRESS"
+    val statusLabel = if (tonight.graceExceeded) "BREACHED" else "IN PROGRESS"
     val usageLabel = if (tonight.totalBedtimeUsageSec <= 0) {
         "0m"
     } else if (tonight.totalBedtimeUsageSec < 60) {
         "${tonight.totalBedtimeUsageSec}s"
     } else {
         formatCompactMin(tonight.totalBedtimeUsageSec.toLong())
+    }
+    val coreRange = remember(bedtimeStart, bedtimeEnd, graceMinutes) {
+        val sp = bedtimeStart.split(":")
+        val ep = bedtimeEnd.split(":")
+        if (sp.size >= 2 && ep.size >= 2) {
+            com.ojousama.ittgtb.tracking.NightDateCalculator.formatStrictCoreRange(
+                sp[0].toIntOrNull() ?: 23,
+                sp[1].toIntOrNull() ?: 30,
+                ep[0].toIntOrNull() ?: 7,
+                ep[1].toIntOrNull() ?: 0,
+                graceMinutes,
+            )
+        } else {
+            "$bedtimeStart – $bedtimeEnd"
+        }
     }
 
     NightCard(
@@ -426,10 +443,7 @@ private fun TonightLiveCard(
                         fontFamily = FontFamily.Monospace,
                     )
                     Text(
-                        text = buildString {
-                            append("Bedtime usage so far")
-                            if (graceMinutes > 0) append(" · ${graceMinutes}m grace")
-                        },
+                        text = "Strict core ($coreRange) · 1m limit",
                         color = Slate400,
                         fontSize = 11.sp,
                     )
@@ -675,7 +689,7 @@ private fun ScreenTimeTrendCard(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "Phone use during bedtime · dashed = ${graceMinutes}m grace",
+                        text = "Strict sleep core usage · ±${graceMinutes}m edge buffer · 1m limit",
                         color = Slate500,
                         fontSize = 10.sp,
                     )
@@ -696,11 +710,10 @@ private fun ScreenTimeTrendCard(
                     modifier = Modifier.padding(vertical = 18.dp),
                 )
             } else {
-                val graceSec = (graceMinutes * 60).coerceAtLeast(60)
+                val graceSec = 60
                 val maxSec = maxOf(
                     nights.maxOf { it.totalBedtimeUsageSec },
-                    (graceMinutes + 8) * 60,
-                    25 * 60,
+                    15 * 60,
                 )
                 val maxMin = (maxSec / 60).coerceAtLeast(1)
                 val graceFrac = (graceSec.toFloat() / maxSec.toFloat()).coerceIn(0f, 1f)
@@ -825,7 +838,7 @@ private fun ScreenTimeTrendCard(
                                     .padding(horizontal = 5.dp, vertical = 1.dp),
                             ) {
                                 Text(
-                                    text = "Grace ${graceMinutes}m",
+                                    text = "1m limit",
                                     color = Champagne400,
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.SemiBold,

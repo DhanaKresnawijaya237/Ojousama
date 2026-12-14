@@ -633,9 +633,9 @@ private fun UsernameOnboardingContent(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("Grace Buffer", color = Slate300, fontSize = 12.sp)
+                        Text("Sleep Edge Buffer", color = Slate300, fontSize = 12.sp)
                         Text(
-                            text = "$graceMin min",
+                            text = "±$graceMin min",
                             color = Champagne300,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.sp,
@@ -663,6 +663,18 @@ private fun UsernameOnboardingContent(
                         Text("15m", color = Slate500, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                         Text("30m", color = Slate500, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                     }
+                    val strictCore = com.ojousama.ittgtb.tracking.NightDateCalculator.formatStrictCoreRange(
+                        startHour, startMinute, endHour, endMinute, graceMin
+                    )
+                    Text(
+                        text = if (graceMin > 0) {
+                            "Strict sleep core: $strictCore (wind-down & early-wake forgiven)"
+                        } else {
+                            "Strict sleep window: $strictCore (no edge buffer)"
+                        },
+                        color = Slate400,
+                        fontSize = 11.sp,
+                    )
                 }
 
                 Text(

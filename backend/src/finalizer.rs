@@ -1,6 +1,9 @@
 use crate::error::AppError;
 use crate::models::UserRow;
-use crate::schedule::{latest_completed_night_date, window_for_night, BedtimeSchedule};
+use crate::schedule::{
+    clip_span, latest_completed_night_date, strict_core_bounds, window_for_night, BedtimeSchedule,
+    CORE_TOLERANCE_SEC,
+};
 use crate::state::AppState;
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use sqlx::PgPool;
@@ -150,26 +153,42 @@ pub async fn finalize_night_for_user(
         return Ok(false);
     }
 
-    let spans: Vec<(DateTime<Utc>, DateTime<Utc>)> =
-        sessions.iter().map(|s| (s.started_at, s.ended_at)).collect();
-    let total_bedtime_usage_sec = merge_spans_duration_sec(&spans);
-    let unlock_count = count_unlock_bursts(&spans);
+    let (core_start, core_end) = strict_core_bounds(&window, user.grace_minutes);
+
+    // Clip bedtime usage to the strict sleep core [bedtime_start + grace, bedtime_end - grace]
+    let mut core_spans: Vec<(DateTime<Utc>, DateTime<Utc>)> = Vec::new();
+    let mut core_app_totals: HashMap<&str, i64> = HashMap::new();
+    for s in &sessions {
+        if let Some((cs, ce)) = clip_span(s.started_at, s.ended_at, core_start, core_end) {
+            core_spans.push((cs, ce));
+            *core_app_totals.entry(s.app_label.as_str()).or_insert(0) += (ce - cs).num_seconds().max(0);
+        }
+    }
+
+    let total_bedtime_usage_sec = merge_spans_duration_sec(&core_spans);
+    let unlock_count = count_unlock_bursts(&core_spans);
     let last_active_at = sessions.iter().map(|s| s.ended_at).max();
 
-    // Rank culprit apps by summed duration
-    let mut app_totals: HashMap<&str, i64> = HashMap::new();
-    for s in &sessions {
-        *app_totals.entry(s.app_label.as_str()).or_insert(0) += i64::from(s.duration_sec);
-    }
-    let top_app_label = app_totals
-        .into_iter()
-        .max_by_key(|(_, dur)| *dur)
-        .map(|(label, _)| label.to_string());
+    // Rank culprit apps by strict-core duration (fall back to full bedtime sessions if core is clean)
+    let top_app_label = if !core_app_totals.is_empty() {
+        core_app_totals
+            .into_iter()
+            .max_by_key(|(_, dur)| *dur)
+            .map(|(label, _)| label.to_string())
+    } else {
+        let mut app_totals: HashMap<&str, i64> = HashMap::new();
+        for s in &sessions {
+            *app_totals.entry(s.app_label.as_str()).or_insert(0) += i64::from(s.duration_sec);
+        }
+        app_totals
+            .into_iter()
+            .max_by_key(|(_, dur)| *dur)
+            .map(|(label, _)| label.to_string())
+    };
 
-    let grace_sec = user.grace_minutes.max(0) * 60;
     let outcome = if redis_unverified || (!checked_in_after_end && now >= six_hour_deadline) {
         "unverified"
-    } else if total_bedtime_usage_sec <= grace_sec {
+    } else if total_bedtime_usage_sec <= CORE_TOLERANCE_SEC {
         "passed"
     } else {
         "failed"

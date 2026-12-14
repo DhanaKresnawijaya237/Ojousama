@@ -58,6 +58,39 @@ fn resolve_local_to_utc(tz: Tz, date: NaiveDate, time: NaiveTime) -> DateTime<Ut
     }
 }
 
+/// Anti-misclick tolerance inside the strict sleep core (seconds).
+/// Brief accidental unlocks (< 60s total inside the strict core) won't break a streak or fire alerts.
+pub const CORE_TOLERANCE_SEC: i32 = 60;
+
+/// Computes the strict sleep core `[core_start, core_end]` by trimming `grace_minutes`
+/// from both the start (wind-down buffer) and end (early-wake buffer) of the bedtime window.
+/// Guardrail: each edge buffer is capped at 1/4 of the window so at least half remains strict core.
+pub fn strict_core_bounds(window: &BedtimeWindow, grace_minutes: i32) -> (DateTime<Utc>, DateTime<Utc>) {
+    let window_sec = (window.bedtime_end - window.bedtime_start).num_seconds().max(0);
+    let max_edge_sec = window_sec / 4;
+    let edge_sec = (i64::from(grace_minutes.max(0)) * 60).min(max_edge_sec);
+    (
+        window.bedtime_start + Duration::seconds(edge_sec),
+        window.bedtime_end - Duration::seconds(edge_sec),
+    )
+}
+
+/// Clips a `[start, end]` interval to `[range_start, range_end]`, returning `None` if disjoint.
+pub fn clip_span(
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    range_start: DateTime<Utc>,
+    range_end: DateTime<Utc>,
+) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+    let cs = start.max(range_start);
+    let ce = end.min(range_end);
+    if ce > cs {
+        Some((cs, ce))
+    } else {
+        None
+    }
+}
+
 pub fn window_for_night(night_date: NaiveDate, schedule: &BedtimeSchedule) -> BedtimeWindow {
     let start_utc = resolve_local_to_utc(schedule.tz, night_date, schedule.bedtime_start);
     let end_date = if schedule.is_overnight() {
@@ -205,5 +238,40 @@ mod tests {
             .with_timezone(&Utc);
         assert_eq!(night_date_for(dt, &sched), NaiveDate::from_ymd_opt(2026, 12, 14).unwrap());
         assert!(is_in_bedtime(dt, &sched));
+    }
+
+    #[test]
+    fn computes_edge_buffer_strict_core_and_clips_spans() {
+        let sched = BedtimeSchedule::parse(
+            NaiveTime::from_hms_opt(3, 0, 0).unwrap(),
+            NaiveTime::from_hms_opt(9, 0, 0).unwrap(),
+            "Asia/Singapore",
+        );
+        let nd = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        let w = window_for_night(nd, &sched);
+        let (core_start, core_end) = strict_core_bounds(&w, 30);
+
+        // 03:00-09:00 with 30m edge buffer -> strict core 03:30-08:30
+        assert_eq!(core_start, w.bedtime_start + Duration::minutes(30));
+        assert_eq!(core_end, w.bedtime_end - Duration::minutes(30));
+
+        // Usage entirely inside wind-down buffer (03:05-03:25) clips to None
+        assert!(clip_span(
+            w.bedtime_start + Duration::minutes(5),
+            w.bedtime_start + Duration::minutes(25),
+            core_start,
+            core_end
+        )
+        .is_none());
+
+        // Usage spanning wind-down into core (03:20-03:40) clips to 03:30-03:40 (10m)
+        let clipped = clip_span(
+            w.bedtime_start + Duration::minutes(20),
+            w.bedtime_start + Duration::minutes(40),
+            core_start,
+            core_end,
+        )
+        .unwrap();
+        assert_eq!((clipped.1 - clipped.0).num_minutes(), 10);
     }
 }

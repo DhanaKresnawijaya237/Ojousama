@@ -1,7 +1,7 @@
 use crate::auth::AuthUser;
 use crate::error::AppError;
 use crate::fcm::FcmMessageTarget;
-use crate::finalizer::finalize_night_for_user;
+use crate::finalizer::{finalize_night_for_user, merge_spans_duration_sec};
 use crate::models::{
     mask_app_label, TelemetryHeartbeatRequest, TelemetryHeartbeatResponse,
     TelemetrySessionsBatchRequest, TelemetrySessionsBatchResponse, TelemetryStateRequest,
@@ -11,7 +11,10 @@ use crate::presence::TTL_ACTIVE_SEC;
 use crate::qstash::{FcmDispatchJob, FcmRecipientJob};
 use crate::routes::friends::get_accepted_friend_ids;
 use crate::routes::jobs::dispatch_or_enqueue_fcm;
-use crate::schedule::{is_in_bedtime, night_date_for, split_for_storage, BedtimeSchedule};
+use crate::schedule::{
+    clip_span, is_in_bedtime, night_date_for, split_for_storage, strict_core_bounds,
+    window_for_night, BedtimeSchedule, CORE_TOLERANCE_SEC,
+};
 use crate::state::AppState;
 use axum::extract::State;
 use axum::Json;
@@ -255,18 +258,38 @@ async fn maybe_dispatch_breach_alert(
     }
 
     let night_date = night_date_for(now, sched);
-    let recorded_sec: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(duration_sec), 0)::BIGINT
+    let window = window_for_night(night_date, sched);
+    let (core_start, core_end) = strict_core_bounds(&window, user.grace_minutes);
+
+    // Only alert when active inside the strict sleep core [bedtime_start + grace, bedtime_end - grace]
+    if now < core_start || now >= core_end {
+        return Ok(false);
+    }
+
+    let recorded_rows: Vec<(DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT started_at, ended_at
          FROM usage_sessions
          WHERE user_id = $1 AND night_date = $2 AND during_bedtime = TRUE",
     )
     .bind(user.id)
     .bind(night_date)
-    .fetch_one(&state.db)
+    .fetch_all(&state.db)
     .await?;
 
-    let threshold_sec = i64::from(user.grace_minutes.max(0) * 60).max(60);
-    if recorded_sec + live_elapsed_sec < threshold_sec {
+    let mut core_spans: Vec<(DateTime<Utc>, DateTime<Utc>)> = recorded_rows
+        .into_iter()
+        .filter_map(|(s, e)| clip_span(s, e, core_start, core_end))
+        .collect();
+
+    if live_elapsed_sec > 0 {
+        let live_start = now - Duration::seconds(live_elapsed_sec);
+        if let Some(clipped_live) = clip_span(live_start, now, core_start, core_end) {
+            core_spans.push(clipped_live);
+        }
+    }
+
+    let core_usage_sec = merge_spans_duration_sec(&core_spans);
+    if core_usage_sec < CORE_TOLERANCE_SEC {
         return Ok(false);
     }
 

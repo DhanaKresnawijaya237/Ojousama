@@ -73,6 +73,35 @@ object NightDateCalculator {
     }
 
     /**
+     * Computes the strict sleep core `[start + edge, end - edge]` as a formatted string like `"03:30 – 08:30"`,
+     * matching the backend guardrail that caps each edge buffer at 1/4 of the total sleep window.
+     */
+    fun formatStrictCoreRange(
+        startHour: Int,
+        startMinute: Int,
+        endHour: Int,
+        endMinute: Int,
+        graceMinutes: Int,
+    ): String {
+        val startTotal = startHour * 60 + startMinute
+        val endTotal = endHour * 60 + endMinute
+        val durationMin = if (endTotal > startTotal) {
+            endTotal - startTotal
+        } else {
+            (24 * 60 - startTotal) + endTotal
+        }
+        val effectiveEdge = graceMinutes.coerceAtLeast(0).coerceAtMost(durationMin / 4)
+        val coreStart = (startTotal + effectiveEdge) % (24 * 60)
+        val coreEnd = (endTotal - effectiveEdge + 24 * 60) % (24 * 60)
+        return "%02d:%02d – %02d:%02d".format(
+            coreStart / 60,
+            coreStart % 60,
+            coreEnd / 60,
+            coreEnd % 60,
+        )
+    }
+
+    /**
      * Returns the most recently completed `night_date` whose `bedtime_end` has already passed as of [now].
      */
     fun latestCompletedNightDate(now: Instant, schedule: BedtimeSchedule): LocalDate {

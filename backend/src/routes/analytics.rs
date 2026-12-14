@@ -5,7 +5,10 @@ use crate::models::{
     mask_app_label, AnalyticsSummaryResponse, CulpritAppDto, HeatmapDayDto, NightDetailResponse,
     NightNudgeDto, NightSessionDto, NightlySummaryDto, TonightLiveDto, UserRow,
 };
-use crate::schedule::{is_in_bedtime, latest_completed_night_date, night_date_for, BedtimeSchedule};
+use crate::schedule::{
+    clip_span, is_in_bedtime, latest_completed_night_date, night_date_for, strict_core_bounds,
+    window_for_night, BedtimeSchedule, CORE_TOLERANCE_SEC,
+};
 use crate::state::AppState;
 use axum::extract::{Path, Query, State};
 use axum::Json;
@@ -251,6 +254,9 @@ async fn build_analytics_summary(
 
     let tonight = if is_in_bedtime(now, &sched) {
         let tonight_date = night_date_for(now, &sched);
+        let tonight_window = window_for_night(tonight_date, &sched);
+        let (core_start, core_end) = strict_core_bounds(&tonight_window, user.grace_minutes);
+
         let live_sessions = sqlx::query_as::<_, SessionDetailRow>(
             "SELECT id, app_package, app_label, started_at, ended_at, duration_sec, during_bedtime, source
              FROM usage_sessions
@@ -262,35 +268,33 @@ async fn build_analytics_summary(
         .fetch_all(&state.db)
         .await?;
 
-        let spans: Vec<(DateTime<Utc>, DateTime<Utc>)> = live_sessions
-            .iter()
-            .map(|s| (s.started_at, s.ended_at))
-            .collect();
-        let total_bedtime_usage_sec = merge_spans_duration_sec(&spans);
-        let unlock_count = count_unlock_bursts(&spans);
-
+        let mut core_spans: Vec<(DateTime<Utc>, DateTime<Utc>)> = Vec::new();
         let mut app_totals: HashMap<String, i64> = HashMap::new();
         for s in &live_sessions {
-            let label = mask_app_label(
-                Some(s.app_package.as_str()),
-                Some(s.app_label.as_str()),
-                &user.private_packages,
-            )
-            .unwrap_or_else(|| s.app_label.clone());
-            *app_totals.entry(label).or_insert(0) += i64::from(s.duration_sec);
+            if let Some((cs, ce)) = clip_span(s.started_at, s.ended_at, core_start, core_end) {
+                core_spans.push((cs, ce));
+                let label = mask_app_label(
+                    Some(s.app_package.as_str()),
+                    Some(s.app_label.as_str()),
+                    &user.private_packages,
+                )
+                .unwrap_or_else(|| s.app_label.clone());
+                *app_totals.entry(label).or_insert(0) += (ce - cs).num_seconds().max(0);
+            }
         }
+        let total_bedtime_usage_sec = merge_spans_duration_sec(&core_spans);
+        let unlock_count = count_unlock_bursts(&core_spans);
         let top_app_label = app_totals
             .into_iter()
             .max_by_key(|(_, dur)| *dur)
             .map(|(label, _)| label);
-        let grace_sec = user.grace_minutes.max(0) * 60;
 
         Some(TonightLiveDto {
             night_date: tonight_date.format("%Y-%m-%d").to_string(),
             total_bedtime_usage_sec,
             unlock_count,
             top_app_label,
-            grace_exceeded: total_bedtime_usage_sec > grace_sec,
+            grace_exceeded: total_bedtime_usage_sec > CORE_TOLERANCE_SEC,
         })
     } else {
         None
